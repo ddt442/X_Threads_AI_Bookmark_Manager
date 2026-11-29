@@ -7,7 +7,7 @@
 一款專為 **X (Twitter)**、**Threads** 與 **Instagram** 打造的跨平台社群書籤管理 Chrome / Edge 擴充功能。整合 **Google Gemini / DeepSeek 雙 AI 引擎自動分類**、**IndexedDB 輕量縮圖快取**、**Google Drive 雙向同步**、**異常書籤分批自動修復**與 **AI 選擇器自癒**，讓你把散落各平台的收藏統一整理成高可讀性的個人知識庫。
 
 * **Chrome 線上應用程式商店**：[X · Threads · IG 智慧書籤管家](https://www.google.com/search?q=https://chromewebstore.google.com/detail/fohcokagajgodpffdcnocfocdnibmgjl)
-* **完全新手教學**：請見 [新手入門指南（USER\_GUIDE.md）]([https://www.google.com/search?q=./USER_GUIDE.md](https://github.com/ddt442/X_Threads_AI_Bookmark_Manager/blob/main/user_guide.md))（含 API 申請測試、日常收藏與舊書籤補抓）
+* **完全新手教學**：請見 [新手入門指南（USER\_GUIDE.md）]([https://www.google.com/search?q=./USER_GUIDE.md](https://github.com/ddt442/X_Threads_AI_Bookmark_Manager/blob/main/user_guide.md)（含 API 申請測試、日常收藏與舊書籤補抓）
 * **適用瀏覽器**：Google Chrome、Microsoft Edge（Manifest V3）
 
 ## ✨ 關於本專案：Vibe Coding 實戰成果
