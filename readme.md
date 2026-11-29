@@ -1,8 +1,10 @@
 # X · Threads · IG 智慧書籤管家
 
-[https://img.shields.io/badge/Built%20with-Vibe%20Coding-8b5cf6?style=flat-square]
-[https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-38bdf8?style=flat-square]
-[https://img.shields.io/badge/License-MIT-22c55e?style=flat-square]
+<p>
+  <img alt="Vibe Coding" src="https://img.shields.io/badge/Built%20with-Vibe%20Coding-8b5cf6?style=flat-square" />
+  <img alt="Manifest V3" src="https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-38bdf8?style=flat-square" />
+  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" />
+</p>
 
 一款專為 **X (Twitter)**、**Threads** 與 **Instagram** 打造的跨平台社群書籤管理 Chrome / Edge 擴充功能。整合 **Google Gemini / DeepSeek 雙 AI 引擎自動分類**、**IndexedDB 輕量縮圖快取**、**Google Drive 雙向同步**、**異常書籤分批自動修復**與 **AI 選擇器自癒**，讓你把散落各平台的收藏統一整理成高可讀性的個人知識庫。
 
