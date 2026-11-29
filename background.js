@@ -869,13 +869,13 @@ chrome.runtime.onInstalled.addListener(async () => {
     settings: st.settings,
     logs: st.logs
   });
-  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.21 is ready.");
+  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.22 is ready.");
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
-      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.21" }); return; }
+      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.22" }); return; }
       if (msg.type === "HEAL_RUN") { sendResponse(await runHealing(msg.platform)); return; }
       if (msg.type === "HEAL_SKELETON") {
         const tab = await findHealingTab(msg.platform);
@@ -984,6 +984,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === "ADD_CATEGORY") {
         const name = (msg.name || "").trim();
         if (!name) throw new Error("分類名稱不能為空");
+        if (name === "all") throw new Error("「all」是保留分類名稱");
         const st = await getStorage();
         if (!st.categories.includes(name)) {
           st.categories.push(name);
@@ -991,6 +992,60 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await appendLog("INFO", "CFG", "Category added.");
         }
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === "DELETE_CATEGORY") {
+        const category = typeof msg.category === "string" ? msg.category.trim() : "";
+        if (msg.mode !== "move" && msg.mode !== "delete") throw new Error("無效的分類刪除方式");
+        const mode = msg.mode;
+        const targetCategory = typeof msg.targetCategory === "string" ? msg.targetCategory.trim() : "";
+        if (!category || category === "all") throw new Error("無法刪除全部書籤分類");
+        const st = await getStorage();
+        if (!st.categories.includes(category)) throw new Error("找不到要刪除的分類");
+        if (mode === "move" &&
+            (!targetCategory || targetCategory === category || !st.categories.includes(targetCategory))) {
+          throw new Error("請選擇有效的目標分類");
+        }
+
+        const affected = st.bookmarks.filter((bookmark) =>
+          (bookmark.category || "待讀清單") === category);
+        const nowIso = new Date().toISOString();
+        let moved = 0;
+        let deletedKeys = new Set(st.deletedKeys);
+        if (mode === "move") {
+          const affectedIds = new Set(affected.map((bookmark) => bookmark.id));
+          st.bookmarks = st.bookmarks.map((bookmark) => {
+            if (!affectedIds.has(bookmark.id)) return bookmark;
+            moved++;
+            return { ...bookmark, category: targetCategory, updatedAt: nowIso };
+          });
+        } else {
+          const affectedIds = new Set(affected.map((bookmark) => bookmark.id));
+          st.bookmarks = st.bookmarks.filter((bookmark) => !affectedIds.has(bookmark.id));
+          for (const bookmark of affected) {
+            const key = bookmark.postId || bookmark.url;
+            if (key) deletedKeys.add(key);
+            await deleteThumbBlob(bookmark.id);
+          }
+          deletedKeys = new Set([...deletedKeys].slice(-300));
+        }
+        st.categories = st.categories.filter((name) => name !== category);
+        await chrome.storage.local.set({
+          categories: st.categories,
+          bookmarks: st.bookmarks,
+          ...(mode === "delete" ? { deletedKeys: [...deletedKeys] } : {})
+        });
+        await appendLog("INFO", "CFG", mode === "move"
+          ? `Custom category removed; moved ${moved} bookmarks.`
+          : `Custom category removed; deleted ${affected.length} bookmarks.`);
+        sendResponse({
+          ok: true,
+          mode,
+          moved,
+          deleted: mode === "delete" ? affected.length : 0,
+          bookmarks: affected
+        });
         return;
       }
 
@@ -1246,22 +1301,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg.type === "RESTORE_BOOKMARKS") {
         const items = Array.isArray(msg.items) ? msg.items : [];
-        if (!items.length) { sendResponse({ ok: true, restored: 0 }); return; }
+        const categories = Array.isArray(msg.categories)
+          ? msg.categories.filter((category) => typeof category === "string" && category.trim())
+          : [];
+        if (!items.length && !categories.length) { sendResponse({ ok: true, restored: 0 }); return; }
         const st = await getStorage();
         const delSet = new Set(st.deletedKeys);
         const map = new Map();
+        const categorySet = new Set(st.categories);
+        categories.forEach((category) => categorySet.add(category));
         for (const b of st.bookmarks) map.set(b.postId || b.url, b);
         let restored = 0;
         for (const it of items) {
           const k = it.postId || it.url;
           if (k) delSet.delete(k);
-          if (k && !map.has(k)) {
+          if (k && (!map.has(k) || msg.replaceExisting === true)) {
             map.set(k, { ...it, updatedAt: new Date().toISOString() });
             restored++;
             if (st.settings.cacheThumbnails && it.media?.[0]) cacheCompressedThumbnail(it.id, it.media[0]);
           }
         }
-        await chrome.storage.local.set({ bookmarks: [...map.values()], deletedKeys: [...delSet] });
+        await chrome.storage.local.set({
+          categories: [...categorySet],
+          bookmarks: [...map.values()],
+          deletedKeys: [...delSet]
+        });
         await appendLog("INFO", "SYNC", `Restored ${restored} bookmarks.`);
         sendResponse({ ok: true, restored });
         return;
@@ -1594,7 +1658,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await appendLog("INFO", "DIAG", `Self-check complete: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL.`);
         sendResponse({
           ok: true,
-          summary: `Self-check v2.8.21 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
+          summary: `Self-check v2.8.22 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
         });
         return;
       }
