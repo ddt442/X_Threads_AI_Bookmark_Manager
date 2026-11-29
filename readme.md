@@ -1,9 +1,9 @@
 # X · Threads · IG 智慧書籤管家
 
 <p>
-<img alt="Vibe Coding" src="https://www.google.com/search?q=https://img.shields.io/badge/Built%2520with-Vibe%2520Coding-8b5cf6%3Fstyle%3Dflat-square" />
-<img alt="Chrome Extension" src="https://www.google.com/search?q=https://img.shields.io/badge/Chrome%2520Extension-Manifest%2520V3-38bdf8%3Fstyle%3Dflat-square" />
-<img alt="Version" src="https://www.google.com/search?q=https://img.shields.io/badge/Version-2.8.21-0284c7%3Fstyle%3Dflat-square" />
+<img alt="Vibe Coding" src="https://img.shields.io/badge/Built%2520with-Vibe%2520Coding-8b5cf6%3Fstyle%3Dflat-square" />
+<img alt="Chrome Extension" src="=https://img.shields.io/badge/Chrome%2520Extension-Manifest%2520V3-38bdf8%3Fstyle%3Dflat-square" />
+<img alt="Version" src="https://img.shields.io/badge/Version-2.8.21-0284c7%3Fstyle%3Dflat-square" />
 <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" />
 </p>
 
