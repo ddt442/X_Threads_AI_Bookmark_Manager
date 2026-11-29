@@ -1,0 +1,1553 @@
+(() => {
+  if (window.__X_THREADS_BM_V27__) return;
+  window.__X_THREADS_BM_V27__ = true;
+
+  const isX = location.hostname.includes("x.com") || location.hostname.includes("twitter.com");
+  const isThreads = location.hostname.includes("threads.com") || location.hostname.includes("threads.net");
+  const isInstagram = location.hostname === "www.instagram.com";
+  const platform = XTBackfillUtils.platformForHost(location.hostname);
+  let selectorOverrides = {};
+  let currentSelectors = { ...XTSelectorHealer.DEFAULT_SELECTORS[platform] };
+  let overridesChanged = false;
+  function applySelectorOverrides(all) {
+    try {
+      const next = all?.[platform] || {};
+      currentSelectors = XTSelectorHealer.mergeSelectors(platform, next, document);
+      selectorOverrides = next;
+    } catch (error) {
+      selectorOverrides = {};
+      currentSelectors = { ...XTSelectorHealer.DEFAULT_SELECTORS[platform] };
+      console.error("[HEAL] Invalid local selector overrides:", error.message);
+    }
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.selectorOverrides) {
+      overridesChanged = true;
+      applySelectorOverrides(changes.selectorOverrides.newValue);
+    }
+  });
+  chrome.storage.local.get("selectorOverrides").then((stored) => {
+    if (!overridesChanged) applySelectorOverrides(stored.selectorOverrides);
+  }).catch((error) => console.error("[HEAL] Could not load selector overrides:", error.message));
+  function activeSelectors() {
+    return currentSelectors;
+  }
+  const instagramSavedBuffer = isInstagram
+    ? XTBookmarkCleanupUtils.createInstagramSavedBuffer(100) : null;
+  const bypassSet = new WeakSet();
+  let activePopover = null;
+  let syncPanel = null;
+  let syncRunning = false;
+  let syncPaused = false;
+  let backfillActive = false;
+  let igPromptShown = false;
+
+  const STYLE_ID = "xt-bm-v27-style";
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
+      :root {
+        --xt-bg: #ffffff; --xt-surface: #f4f4f5; --xt-border: #e4e4e7;
+        --xt-text: #18181b; --xt-muted: #71717a; --xt-accent: #0284c7; --xt-accent-text: #ffffff;
+        --xt-log-bg: #18181b; --xt-log-text: #e4e4e7; --xt-shadow: 0 12px 32px rgba(0,0,0,0.14);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --xt-bg: #18181b; --xt-surface: #27272a; --xt-border: #3f3f46;
+          --xt-text: #f4f4f5; --xt-muted: #a1a1aa; --xt-accent: #38bdf8; --xt-accent-text: #09090b;
+          --xt-log-bg: #09090b; --xt-log-text: #d4d4d8; --xt-shadow: 0 14px 36px rgba(0,0,0,0.55);
+        }
+      }
+      .xt-bm-popover {
+        position: fixed; z-index: 2147483647; width: 260px;
+        background: var(--xt-bg); color: var(--xt-text); border: 1px solid var(--xt-border);
+        border-radius: 12px; box-shadow: var(--xt-shadow); padding: 12px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px;
+      }
+      .xt-bm-title { font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+      .xt-bm-close { background: none; border: none; color: var(--xt-muted); cursor: pointer; font-size: 15px; }
+      .xt-bm-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 150px; overflow-y: auto; }
+      .xt-bm-cat-btn {
+        background: var(--xt-surface); color: var(--xt-text); border: 1px solid var(--xt-border);
+        border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+      }
+      .xt-bm-cat-btn:hover { border-color: var(--xt-accent); color: var(--xt-accent); }
+      .xt-bm-new-row { display: flex; gap: 6px; }
+      .xt-bm-input {
+        flex: 1; background: var(--xt-surface); color: var(--xt-text); border: 1px solid var(--xt-border);
+        border-radius: 8px; padding: 6px 8px; font-size: 12px; outline: none;
+      }
+      .xt-bm-primary {
+        background: var(--xt-accent); color: var(--xt-accent-text); border: none; border-radius: 8px;
+        padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      .xt-sync-fab {
+        position: fixed; top: 84px; right: 18px; z-index: 2147483646;
+        background: var(--xt-bg); color: var(--xt-text); border: 1px solid var(--xt-border);
+        box-sizing: border-box; width: 38px; height: 38px; padding: 0;
+        border-radius: 999px; display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+        font-size: 13px; font-weight: 600; white-space: nowrap;
+        box-shadow: var(--xt-shadow); cursor: grab; touch-action: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        transition: width 0.2s ease, padding 0.2s ease;
+      }
+      .xt-sync-fab:hover:not(.xt-sync-fab-dragging) { width: min(200px, calc(100vw - 24px)); padding: 0 12px; }
+      .xt-sync-fab-dragging { cursor: grabbing; }
+      .xt-sync-icon { flex: 0 0 36px; text-align: center; }
+      .xt-sync-label { max-width: 0; opacity: 0; overflow: hidden; transition: max-width 0.2s ease, opacity 0.16s ease; }
+      .xt-sync-fab:hover:not(.xt-sync-fab-dragging) .xt-sync-label { max-width: 152px; opacity: 1; }
+      .xt-sync-panel {
+        position: fixed; top: 84px; right: 18px; z-index: 2147483647; width: 320px;
+        background: var(--xt-bg); color: var(--xt-text); border: 1px solid var(--xt-border);
+        border-radius: 14px; box-shadow: var(--xt-shadow); padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px;
+      }
+      .xt-sync-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: 8px; }
+      .xt-sync-log {
+        background: var(--xt-log-bg); color: var(--xt-log-text); border: 1px solid var(--xt-border);
+        border-radius: 8px; padding: 8px; height: 76px; overflow-y: auto; font-family: monospace;
+        font-size: 11px; line-height: 1.45; margin-bottom: 10px; white-space: pre-wrap;
+      }
+      .xt-sync-bar-wrap { background: var(--xt-surface); border-radius: 999px; height: 6px; overflow: hidden; margin: 4px 0 10px; }
+      .xt-sync-bar { background: var(--xt-accent); height: 100%; width: 0%; transition: width 0.25s; }
+      .xt-sync-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+      .xt-sync-sec {
+        background: transparent; color: var(--xt-text); border: 1px solid var(--xt-border);
+        border-radius: 8px; padding: 7px 10px; font-size: 12px; cursor: pointer;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function extractPostIdsInEl(el) {
+    const ids = new Set();
+    const sel = activeSelectors().permalinkSelector;
+    el.querySelectorAll(sel).forEach((a) => {
+      const m = a.href.match(isX ? /\/status\/(\d+)/ : isInstagram
+        ? /\/(?:p|reel|reels)\/([A-Za-z0-9_-]+)/ : /\/post\/([A-Za-z0-9_-]+)/);
+      if (m) ids.add(m[1]);
+    });
+    return ids;
+  }
+
+  function findSinglePostContainer(startEl) {
+    if (selectorOverrides.postContainer && !isThreads) {
+      const selected = startEl?.closest?.(activeSelectors().postContainer);
+      if (selected) return selected;
+    }
+    if (isX) {
+      const article = startEl?.closest?.('article[data-testid="tweet"], article');
+      if (article) return article;
+    }
+    let cur = startEl;
+    let best = startEl;
+    for (let i = 0; i < 16 && cur && cur !== document.body; i++) {
+      if (isThreads) {
+        const header = [...cur.querySelectorAll('[dir="auto"], h1, h2, header, span')].some((el) =>
+          !el.contains(startEl) && /^(?:串文|thread|[\d.,]+\s*(?:萬|万|[kKmM])?\s*(?:次瀏覽|views?))$/i.test(el.textContent.trim()));
+        if (header) break;
+      }
+      const ids = extractPostIdsInEl(cur);
+      if (ids.size === 1) best = cur;
+      else if (ids.size > 1) break;
+      if (isThreads && ids.size === 1 && cur.matches('div[data-pressable-container="true"]') &&
+          cur.querySelector('button, [role="button"]')) return cur;
+      cur = cur.parentElement;
+    }
+    return best;
+  }
+
+  function isElementVisible(el) {
+    if (!el.getClientRects().length) return false;
+    const style = window.getComputedStyle(el);
+    return !(style.display === "none" || style.visibility === "hidden" || style.opacity === "0");
+  }
+
+  function extractVisibleEngagement(container) {
+    return XTBackfillUtils.extractEngagement(container, isElementVisible);
+  }
+
+  function extractXIdentity(container) {
+    const identity = XTBackfillUtils.extractXPostIdentity(container, "", activeSelectors().permalinkSelector);
+    const detail = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/i);
+    if (!detail || !container || identity.postId && !identity.error) return identity;
+    const articles = [...(document.querySelectorAll?.(activeSelectors().postContainer) || [])];
+    const authorOf = (article) => {
+      for (const link of article.querySelectorAll('a[href^="/"]')) {
+        const handle = link.getAttribute("href")?.match(/^\/([A-Za-z0-9_]{1,15})\/?$/);
+        if (handle) return handle[1].toLowerCase();
+      }
+      return "";
+    };
+    const author = authorOf(container);
+    const matching = articles.filter(article => {
+      const postId = XTBackfillUtils.extractXPostIdentity(article, "", activeSelectors().permalinkSelector).postId;
+      return authorOf(article) === detail[1].toLowerCase() && (!postId || postId === detail[2]);
+    });
+    const isMain = articles.includes(container) &&
+      (matching.length === 1 && matching[0] === container ||
+       articles.length === 1 && (!author || author === detail[1].toLowerCase()));
+    return isMain ? XTBackfillUtils.extractXPostIdentity(container, location.href, activeSelectors().permalinkSelector) : identity;
+  }
+
+  function seekVideoFrame(video) {
+    return new Promise((resolve) => {
+      const done = () => resolve();
+      const timer = setTimeout(done, 2500);
+      const ready = () => {
+        if (video.duration > 0.5) {
+          video.addEventListener("seeked", () => { clearTimeout(timer); done(); }, { once: true });
+          try { video.currentTime = 0.5; } catch { clearTimeout(timer); done(); }
+        } else { clearTimeout(timer); done(); }
+      };
+      if (video.readyState >= 2) ready();
+      else {
+        video.addEventListener("loadeddata", ready, { once: true });
+        try { video.load?.(); } catch {}
+      }
+    });
+  }
+
+  async function prepareVideoFrames(container) {
+    const videos = [...(container?.querySelectorAll?.("video") || [])].filter((v) => {
+      const poster = v.getAttribute("poster") ? v.poster : "";
+      return !/^https?:\/\//i.test(poster) || XTRepairUtils.isAvatarUrl(poster);
+    });
+    for (const video of videos) await seekVideoFrame(video);
+  }
+
+  function collectVideoInfo(container, wantFrame) {
+    const videos = [...(container?.querySelectorAll?.("video") || [])];
+    const info = { hasVideo: videos.length > 0, poster: "", thumbData: "" };
+    if (!info.hasVideo) return info;
+    for (const video of videos) {
+      const rawPoster = video.getAttribute?.("poster") || "";
+      const poster = rawPoster ? (video.poster || rawPoster) : "";
+      if (/^https?:\/\//i.test(poster) && !XTRepairUtils.isAvatarUrl(poster) && !info.poster) info.poster = poster;
+    }
+    if (!info.poster) {
+      const cover = [...container.querySelectorAll("img")].find(XTRepairUtils.isRealPostImage);
+      if (cover) info.poster = cover.currentSrc || cover.src;
+    }
+    if (info.poster || !wantFrame) return info;
+    for (const video of videos) {
+      try {
+        if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) continue;
+        const scale = Math.min(1, 480 / video.videoWidth);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL("image/jpeg", 0.7);
+        if (data.length > 1200) { info.thumbData = data; break; }
+      } catch {
+        // Tainted canvas (CORS) or detached frame: fall through to the background og:image tier.
+      }
+    }
+    return info;
+  }
+
+  function parsePostSnapshot(container) {
+    if (isInstagram) return parseInstagramSnapshot(container);
+    const platform = isX ? "x" : "threads";
+    if (!container) return null;
+    const identity = isX ? extractXIdentity(container) : null;
+    if (identity?.error) return null;
+    const linkEl = isX ? null : container.querySelector(activeSelectors().permalinkSelector);
+    const url = identity?.url || (linkEl ? linkEl.href.split("?")[0] : location.href);
+    const idMatch = isX ? null : url.match(/\/post\/([A-Za-z0-9_-]+)/);
+    const postId = identity?.postId || (idMatch ? idMatch[1] : "");
+
+    let author = identity?.author || "";
+    const userMatch = isX ? null : url.match(/https?:\/\/[^/]+\/@([^/]+)\/post\//);
+    if (userMatch) author = "@" + userMatch[1];
+
+    const avatarImg = container.querySelector('img[alt*="profile" i], img[src*="profile_images"], img[alt*="大頭貼"]');
+    const avatar = avatarImg ? avatarImg.src : "";
+    let rawText;
+    if (isX) rawText = XTBackfillUtils.extractXText(container);
+    else {
+      rawText = XTBackfillUtils.extractThreadsText(container, author);
+      if (!rawText) {
+        rawText = XTBackfillUtils.cleanThreadsText(container.innerText || "", author);
+      }
+    }
+    const text = String(rawText || "").trim().slice(0, 500);
+
+    const media = [];
+    const video = collectVideoInfo(container, true);
+    if (video.poster) media.push(video.poster);
+    if (selectorOverrides.mediaSelector) {
+      container.querySelectorAll(activeSelectors().mediaSelector).forEach((el) => {
+        const src = el.currentSrc || el.src;
+        if (el.tagName === "IMG" && XTRepairUtils.isRealPostImage(el) && !media.includes(src)) media.push(src);
+      });
+    } else if (isX) {
+      container.querySelectorAll("img").forEach((img) => {
+        if (!XTRepairUtils.isRealPostImage(img)) return;
+        const src = (img.currentSrc || img.src).replace(/(pbs\.twimg\.com\/media\/[^?]+\?[^#]*name=)[^&]+/i, "$1orig");
+        if (!media.includes(src)) media.push(src);
+      });
+    } else {
+      container.querySelectorAll("img").forEach((img) => {
+        if (!XTRepairUtils.isRealPostImage(img)) return;
+        const src = img.currentSrc || img.src;
+        if (!media.includes(src)) media.push(src);
+      });
+    }
+    const snapshot = { id: `${platform}_${postId || Date.now()}`, platform, postId, url, author, avatar, text, media };
+    if (video.hasVideo) snapshot.hasVideo = true;
+    if (!media.length && video.thumbData) snapshot.thumbData = video.thumbData;
+    const pageViews = isThreads && /^\/@?[^/]+\/post\//.test(location.pathname) ? extractThreadsPageViews() : null;
+    const domEng = extractVisibleEngagement(container);
+    const engagement = [domEng, pageViews]
+      .filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0)
+      .reduce((max, v) => (max === null || v > max ? v : max), null);
+    if (engagement !== null) snapshot.engagement = engagement;
+    return snapshot;
+  }
+
+  function isInstagramCaptureVisible(element) {
+    if (!element?.getClientRects().length) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+  }
+
+  function getInstagramAuthor(container) {
+    for (const link of container.querySelectorAll('a[href^="/"], a[href*="instagram.com/"]')) {
+      try {
+        const path = new URL(link.href, location.origin).pathname;
+        const match = path.match(/^\/@?([A-Za-z0-9._]+)\/?$/);
+        if (match && XTBackfillUtils.isInstagramUsername(match[1])) return `@${match[1]}`;
+      } catch {}
+    }
+    return "";
+  }
+
+  function getInstagramCaption(container, author) {
+    const selectors = ['[data-testid*="caption"]', "[data-caption]", "h1", '[dir="auto"]'];
+    for (const selector of selectors) {
+      for (const element of container.querySelectorAll(selector)) {
+        if (!isInstagramCaptureVisible(element)) continue;
+        const text = String(element.innerText || element.textContent || "").trim();
+        if (!text || text === author || /^(like|reply|comment|share|save|follow)$/i.test(text)) continue;
+        return text.slice(0, 500);
+      }
+    }
+    return "";
+  }
+
+  function isInstagramThumbnailImage(image) {
+    return XTRepairUtils.isRealPostImage(image);
+  }
+
+  function getInstagramThumbnail(container) {
+    const elements = selectorOverrides.mediaSelector ? [...container.querySelectorAll(activeSelectors().mediaSelector)] : null;
+    const video = (elements || [...container.querySelectorAll("video")]).find(el => el.tagName === "VIDEO" && isInstagramCaptureVisible(el));
+    const candidates = [video?.poster, ...(elements || [...container.querySelectorAll("img")]).filter(el => el.tagName === "IMG")
+      .filter(isInstagramThumbnailImage).map((image) => image.src)];
+    for (const candidate of candidates) {
+      if (!candidate || XTRepairUtils.isAvatarUrl(candidate)) continue;
+      try {
+        const url = new URL(candidate, location.origin);
+        if (url.protocol === "https:" &&
+            (url.hostname.endsWith(".cdninstagram.com") || url.hostname.endsWith(".fbcdn.net"))) {
+          return url.href;
+        }
+      } catch {}
+    }
+    return "";
+  }
+
+  function findInstagramPostContainer(startEl) {
+    if (selectorOverrides.postContainer) {
+      const selected = startEl?.closest?.(activeSelectors().postContainer);
+      if (selected && isInstagramCaptureVisible(selected)) return selected;
+    }
+    const dialog = startEl?.closest('[role="dialog"]');
+    if (dialog && isInstagramCaptureVisible(dialog)) return dialog;
+    const article = startEl?.closest("article");
+    if (article && isInstagramCaptureVisible(article)) return article;
+    if (!/^\/(?:p|reel|reels)\/[^/]+/.test(location.pathname)) {
+      return findSinglePostContainer(startEl);
+    }
+
+    let current = startEl;
+    let best = null;
+    for (let depth = 0; depth < 16 && current && current !== document.body; depth++) {
+      if (isInstagramCaptureVisible(current)) {
+        const hasVideo = [...current.querySelectorAll("video")].some(isInstagramCaptureVisible);
+        const hasImage = [...current.querySelectorAll("img")].some(isInstagramThumbnailImage);
+        if (hasVideo || hasImage) {
+          best = current;
+          if (getInstagramAuthor(current) || getInstagramCaption(current, "")) return current;
+        }
+      }
+      if (current.matches("main, [role='main']")) break;
+      current = current.parentElement;
+    }
+    return best || findSinglePostContainer(startEl) || document.body;
+  }
+
+  function findNativeInstagramSaveButton(original, container) {
+    if (original?.isConnected && isBookmarkTrigger(original)) return original;
+    const scope = container?.isConnected ? container : document;
+    const candidates = [...scope.querySelectorAll(selectorOverrides.saveButtonSelector || 'button, [role="button"]')]
+      .filter((candidate) => isBookmarkTrigger(candidate));
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function parseInstagramSnapshot(container) {
+    const root = container || document;
+    const linkEl = root.querySelector(activeSelectors().permalinkSelector);
+    const detailUrl = /^\/(?:p|reel|reels)\/[^/]+/.test(location.pathname) ? location.href : "";
+    const url = XTInstagramNormalizer.normalizePostUrl(detailUrl || linkEl?.href || "", detailUrl);
+    if (!url) return null;
+    const match = url.match(/\/(?:p|reel|reels)\/([^/]+)\//);
+    if (!match) return null;
+    const author = getInstagramAuthor(root);
+    const caption = getInstagramCaption(root, author);
+    const text = caption || String(root.innerText || "").trim().slice(0, 500);
+    const video = collectVideoInfo(root, true);
+    const imageUrl = video.poster || getInstagramThumbnail(root);
+    const dateEl = root.querySelector("time[datetime]");
+    const engagement = extractVisibleEngagement(root);
+    return {
+      id: `instagram_${match[1]}`,
+      postId: match[1],
+      platform: "instagram",
+      url,
+      author,
+      text,
+      captionExtracted: !!caption,
+      imageUrl,
+      media: imageUrl ? [imageUrl] : [],
+      ...(video.hasVideo || /\/reels?\//.test(url) ? { hasVideo: true } : {}),
+      ...(!imageUrl && video.thumbData ? { thumbData: video.thumbData } : {}),
+      ...(engagement !== null ? { engagement } : {}),
+      ...(dateEl?.dateTime && Number.isFinite(Date.parse(dateEl.dateTime))
+        ? { postDate: new Date(dateEl.dateTime).toISOString() } : {})
+    };
+  }
+
+  function isBookmarkTrigger(target) {
+    if (!target || !(target instanceof Element)) return null;
+    if (selectorOverrides.saveButtonSelector || selectorOverrides.saveButtonAriaRegex || selectorOverrides.unsaveButtonAriaRegex) {
+      const rules = activeSelectors();
+      const btn = target.closest(rules.saveButtonSelector);
+      if (!btn) return null;
+      const labels = [btn.getAttribute("aria-label") || "", ...[...btn.querySelectorAll("[aria-label]")].map(el => el.getAttribute("aria-label") || "")];
+      if (labels.some(label => new RegExp(rules.unsaveButtonAriaRegex, "i").test(label.slice(0, 256)))) return null;
+      if (labels.some(label => new RegExp(rules.saveButtonAriaRegex, "i").test(label.slice(0, 256)))) return btn;
+    }
+    if (isX || isThreads) return XTBackfillUtils.isSaveButton(target, platform)
+      ? (isX ? XTBackfillUtils.getXBookmarkControl(target) : target.closest('button, [role="button"]'))
+      : null;
+    if (isInstagram) {
+      const btn = target.closest('[role="button"], button');
+      if (!btn) return null;
+      const label = (btn.getAttribute("aria-label") || btn.innerText || "").toLowerCase();
+      if ((/\bsave\b|\bbookmark\b|儲存|珍藏/.test(label)) && !/saved|remove/.test(label)) return btn;
+      const svgLabel = btn.querySelector('svg[aria-label]');
+      if (svgLabel) {
+        const sl = (svgLabel.getAttribute("aria-label") || "").toLowerCase();
+        if ((/\bsave\b|\bbookmark\b|儲存|珍藏/.test(sl)) && !/saved|remove/.test(sl)) return btn;
+      }
+    }
+    return null;
+  }
+
+  function isUnsaveButton(el, targetPlatform) {
+    if (selectorOverrides.unsaveButtonAriaRegex || selectorOverrides.saveButtonSelector) {
+      const rules = activeSelectors();
+      const control = el?.closest?.(rules.saveButtonSelector);
+      if (control) {
+        const labels = [control.getAttribute("aria-label") || "", ...[...control.querySelectorAll("[aria-label]")].map(node => node.getAttribute("aria-label") || "")];
+        if (labels.some(label => new RegExp(rules.unsaveButtonAriaRegex, "i").test(label.slice(0, 256)))) return true;
+      }
+    }
+    return XTBackfillUtils.isUnsaveButton(el, targetPlatform);
+  }
+
+  function syncNativeUnsave(target) {
+    const container = findSinglePostContainer(target);
+    const urlValue = isX ? extractXIdentity(container).url
+      : parsePostSnapshot(container)?.url;
+    const url = XTBackfillUtils.normalizeSocialPostUrl(platform, urlValue || "");
+    if (!url) return;
+    chrome.runtime.sendMessage({ type: "NATIVE_UNSAVE_LOCAL", platform, url }).catch(() => {});
+  }
+
+  function closePopover() {
+    if (activePopover) { activePopover.remove(); activePopover = null; }
+  }
+
+  async function openCategoryPopover(btn, rect) {
+    closePopover();
+    injectStyles();
+    const container = isInstagram ? findInstagramPostContainer(btn) : findSinglePostContainer(btn);
+    const snapshot = parsePostSnapshot(container);
+    if (isX && !snapshot) {
+      const reason = extractXIdentity(container).error || "tweet metadata";
+      logPlatform(`Extract failed: ${reason}`, "ERROR");
+    }
+    if (isInstagram) {
+      if (!snapshot) {
+        logPlatform("Post metadata extraction failed: no supported /p/, /reel/, or /reels/ post URL was found.", "WARN");
+      } else {
+        const missing = [];
+        if (!snapshot.author) missing.push("author");
+        if (!snapshot.captionExtracted) missing.push("caption");
+        if (snapshot.engagement === undefined) missing.push("engagement count");
+        if (!snapshot.imageUrl) missing.push("thumbnail");
+        if (missing.length) {
+          logPlatform(`Post metadata incomplete: ${missing.join(", ")} unavailable in the active post container.`, "WARN");
+        }
+      }
+    }
+    const resp = await chrome.runtime.sendMessage({ type: "GET_STATE" });
+    const categories = resp?.categories || ["技術工具", "靈感設計", "待讀清單"];
+
+    const pop = document.createElement("div");
+    pop.className = "xt-bm-popover";
+    pop.style.top = `${Math.min(window.innerHeight - 240, Math.max(12, rect.bottom + 8))}px`;
+    pop.style.left = `${Math.min(window.innerWidth - 275, Math.max(12, rect.left - 100))}px`;
+    pop.innerHTML = `
+      <div class="xt-bm-title"><span>先選擇分類再儲存</span><button class="xt-bm-close" type="button">✕</button></div>
+      <div class="xt-bm-cats"></div>
+      <div class="xt-bm-new-row">
+        <input class="xt-bm-input" type="text" placeholder="新增分類..." />
+        <button class="xt-bm-primary" type="button">建立並存</button>
+      </div>
+      <button class="xt-bm-primary xt-bm-quick" type="button" style="width:100%;margin-top:8px;">⚡ 快速儲存（自動分類）</button>
+    `;
+
+    const catsWrap = pop.querySelector(".xt-bm-cats");
+    const chooseAndSave = async (catName) => {
+      try {
+        const item = isInstagram ? sanitizeInstagramItem(snapshot) : snapshot;
+        if (!item) {
+          if (isX) {
+            logPlatform("Bookmark save failed: no valid post data was extracted.", "ERROR");
+            return;
+          }
+          if (isInstagram && snapshot) {
+            logPlatform("Bookmark save failed: extracted URL is not a valid Instagram post permalink.", "WARN");
+          }
+        } else {
+          const result = await chrome.runtime.sendMessage({
+            type: "SAVE_BOOKMARK",
+            item: { ...item, category: catName }
+          });
+          if (!result?.ok && isX) {
+            logPlatform(`Bookmark save failed: ${String(result?.error || "background rejected the request").slice(0, 100)}.`, "ERROR");
+            return;
+          }
+          if (!result?.ok && isInstagram) {
+            logPlatform(`Bookmark save failed: ${String(result?.error || "background rejected the request").slice(0, 100)}.`, "WARN");
+          }
+        }
+      } catch (error) {
+        if (isX) {
+          logPlatform(`Bookmark save failed: ${String(error?.message || "extension save request failed").replace(/[\r\n]+/g, " ").slice(0, 100)}.`, "ERROR");
+          return;
+        }
+        if (isInstagram) {
+          const reason = String(error?.message || "extension save request failed").replace(/[\r\n]+/g, " ").slice(0, 100);
+          logPlatform(`Bookmark save failed: ${reason}.`, "WARN");
+        }
+      }
+      closePopover();
+      if (isInstagram) await sleep(0);
+      const nativeButton = isInstagram ? findNativeInstagramSaveButton(btn, container) : btn;
+      if (!nativeButton?.isConnected || nativeButton.disabled ||
+          nativeButton.getAttribute("aria-disabled") === "true") {
+        if (isInstagram) logPlatform("Native Save button re-trigger failed: no unique enabled post button remained.", "WARN");
+        return;
+      }
+      bypassSet.add(nativeButton);
+      nativeButton.click();
+    };
+
+    categories.forEach((c) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "xt-bm-cat-btn";
+      b.textContent = c;
+      b.onclick = () => chooseAndSave(c);
+      catsWrap.appendChild(b);
+    });
+
+    const input = pop.querySelector(".xt-bm-input");
+    pop.querySelector(".xt-bm-primary").onclick = () => { if (input.value.trim()) chooseAndSave(input.value.trim()); };
+    const quickButton = pop.querySelector(".xt-bm-quick");
+    if (quickButton) quickButton.onclick = () => chooseAndSave("");
+    pop.querySelector(".xt-bm-close").onclick = closePopover;
+    document.body.appendChild(pop);
+    activePopover = pop;
+    if (isX) logPlatform("Opened category picker for bookmark");
+  }
+
+  ["pointerdown", "mousedown", "click"].forEach((evtName) => {
+    document.addEventListener(evtName, (e) => {
+      if ((isX || isThreads) && isUnsaveButton(e.target, platform)) {
+        if (evtName === "click") syncNativeUnsave(e.target);
+        return;
+      }
+      const btn = isBookmarkTrigger(e.target);
+      if (!btn) return;
+      if (bypassSet.has(btn)) {
+        if (evtName === "click") bypassSet.delete(btn);
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (evtName === "click") openCategoryPopover(btn, btn.getBoundingClientRect());
+    }, true);
+  });
+
+  function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  function isSavedPage() {
+    return XTBackfillUtils.isSavedPath(platform, location.href);
+  }
+
+  function syncInstagramSavedBufferRoute() {
+    if (!isInstagram) return;
+    const savedPage = isSavedPage();
+    const wasSavedPage = instagramSavedBuffer.wasOnSavedPage;
+    instagramSavedBuffer.updateRoute(savedPage);
+    if (wasSavedPage && !savedPage && backfillActive) {
+      syncPaused = true;
+      backfillActive = false;
+      logPlatform("Backfill stopped after leaving the saved page.", "WARN");
+    }
+  }
+
+  function logPlatform(message, level = "INFO") {
+    const scope = platform === "x" ? "X" : platform === "threads" ? "THREADS" : "IG";
+    const line = `[${new Date().toTimeString().slice(0, 8)}] [${level}] [${scope}] ${message}`;
+    const logBox = syncPanel?.querySelector("#xt-sync-log");
+    if (logBox) logBox.textContent = `${line}\n${logBox.textContent}`;
+    chrome.runtime.sendMessage({ type: "LOG_EVENT", scope, level, message }).catch(() => {});
+  }
+
+  function setPendingBackfill() {
+    try { sessionStorage.setItem("xt_pendingBackfillModal", String(Date.now() + 30000)); } catch {}
+  }
+
+  function hasPendingBackfill() {
+    const now = Date.now();
+    const until = Number(new URLSearchParams(location.search).get("xt_bm_backfill_until"));
+    let sessionUntil = 0;
+    try { sessionUntil = Number(sessionStorage.getItem("xt_pendingBackfillModal") || 0); } catch {}
+    return (Number.isFinite(until) && until >= now && until <= now + 30000) ||
+      (Number.isFinite(sessionUntil) && sessionUntil >= now && sessionUntil <= now + 30000);
+  }
+
+  function consumePendingBackfill() {
+    const until = Number(new URLSearchParams(location.search).get("xt_bm_backfill_until"));
+    let sessionUntil = 0;
+    try {
+      sessionUntil = Number(sessionStorage.getItem("xt_pendingBackfillModal") || 0);
+      sessionStorage.removeItem("xt_pendingBackfillModal");
+    } catch {}
+    if (Number.isFinite(until) && until >= Date.now() && until <= Date.now() + 30000) {
+      const cleanUrl = new URL(location.href);
+      cleanUrl.searchParams.delete("xt_bm_backfill_until");
+      history.replaceState(history.state, "", cleanUrl.href);
+      return true;
+    }
+    return Number.isFinite(sessionUntil) && sessionUntil >= Date.now() && sessionUntil <= Date.now() + 30000;
+  }
+
+  async function getSavedPageUrl() {
+    if (platform !== "instagram") return XTBackfillUtils.canonicalSavedUrl(platform);
+    const stored = await chrome.storage.local.get(["igUsername", "settings"]);
+    let username = stored.igUsername || stored.settings?.igUsername || detectInstagramUsername();
+    if (!XTBackfillUtils.isInstagramUsername(username)) {
+      if (igPromptShown) return "";
+      igPromptShown = true;
+      username = window.prompt("IG 帳號名稱（不含 @）:");
+    }
+    if (!XTBackfillUtils.isInstagramUsername(username)) return "";
+    await persistInstagramUsername(username);
+    return XTBackfillUtils.canonicalSavedUrl("instagram", username);
+  }
+
+  async function navigateToSavedPage() {
+    if (isSavedPage()) {
+      openBackfillModal();
+      return;
+    }
+    const url = await getSavedPageUrl();
+    if (!url) {
+      logPlatform("Saved-page navigation cancelled; a valid IG username is required.", "WARN");
+      return;
+    }
+    setPendingBackfill();
+    const target = new URL(url);
+    target.searchParams.set("xt_bm_backfill_until", String(Date.now() + 30000));
+    location.assign(target.href);
+  }
+
+  function openBackfillModal() {
+    if (!isSavedPage()) {
+      logPlatform("Backfill modal blocked outside a saved page.", "WARN");
+      return;
+    }
+    if (isInstagram) openInstagramBackfillPanel();
+    else openSyncPanel();
+  }
+
+  const syncFabPositionKey = `xt_sync_fab_pos_${location.hostname}`;
+  const syncFabExpandedWidth = 200;
+  let syncFabCustomPosition = false;
+
+  function clampSyncFabPosition(left, top, fab) {
+    const maxWidth = Math.min(window.innerWidth, syncFabExpandedWidth);
+    return {
+      left: Math.max(0, Math.min(window.innerWidth - maxWidth, left)),
+      top: Math.max(0, Math.min(window.innerHeight - fab.offsetHeight, top))
+    };
+  }
+
+  function setSyncFabPosition(fab, left, top) {
+    const position = clampSyncFabPosition(left, top, fab);
+    fab.style.left = `${position.left}px`;
+    fab.style.top = `${position.top}px`;
+    fab.style.right = "auto";
+    syncFabCustomPosition = true;
+    return position;
+  }
+
+  function positionSyncPanel(panel) {
+    const fab = document.getElementById("xt-sync-fab-btn");
+    if (!fab || !syncFabCustomPosition) return;
+    const fabRect = fab.getBoundingClientRect();
+    const maxLeft = Math.max(12, window.innerWidth - panel.offsetWidth - 12);
+    const maxTop = Math.max(12, window.innerHeight - panel.offsetHeight - 12);
+    panel.style.left = `${Math.max(12, Math.min(maxLeft, fabRect.right - panel.offsetWidth))}px`;
+    panel.style.top = `${Math.max(12, Math.min(maxTop, fabRect.top))}px`;
+    panel.style.right = "auto";
+  }
+
+  function bindSyncFabDrag(fab) {
+    let pointerStart = null;
+    let dragging = false;
+    let suppressClick = false;
+
+    fab.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      pointerStart = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        left: fab.getBoundingClientRect().left,
+        top: fab.getBoundingClientRect().top
+      };
+      dragging = false;
+      fab.setPointerCapture(event.pointerId);
+    });
+
+    fab.addEventListener("pointermove", (event) => {
+      if (!pointerStart || event.pointerId !== pointerStart.id) return;
+      const dx = event.clientX - pointerStart.x;
+      const dy = event.clientY - pointerStart.y;
+      if (!dragging && Math.hypot(dx, dy) > 5) {
+        dragging = true;
+        fab.classList.add("xt-sync-fab-dragging");
+      }
+      if (!dragging) return;
+      event.preventDefault();
+      const position = setSyncFabPosition(fab, pointerStart.left + dx, pointerStart.top + dy);
+      if (syncPanel) positionSyncPanel(syncPanel);
+      fab.dataset.xtLeft = String(position.left);
+      fab.dataset.xtTop = String(position.top);
+    });
+
+    const finishPointer = (event) => {
+      if (!pointerStart || event.pointerId !== pointerStart.id) return;
+      if (dragging) {
+        try {
+          localStorage.setItem(syncFabPositionKey, JSON.stringify({
+            left: Number(fab.dataset.xtLeft),
+            top: Number(fab.dataset.xtTop)
+          }));
+        } catch (error) {
+          console.warn("Unable to save bookmark sync button position:", error);
+        }
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 0);
+      }
+      pointerStart = null;
+      fab.classList.remove("xt-sync-fab-dragging");
+      dragging = false;
+    };
+    fab.addEventListener("pointerup", finishPointer);
+    fab.addEventListener("pointercancel", finishPointer);
+    fab.addEventListener("click", (event) => {
+      if (suppressClick) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      navigateToSavedPage();
+    });
+  }
+
+  function mountSavedSyncFab() {
+    const existing = document.getElementById("xt-sync-fab-btn");
+    if (!platform) return;
+    if (existing) return;
+    injectStyles();
+    const fab = document.createElement("button");
+    fab.id = "xt-sync-fab-btn";
+    fab.className = "xt-sync-fab";
+    fab.type = "button";
+    fab.setAttribute("aria-label", "⚡ 補抓帳號舊書籤");
+    fab.innerHTML = '<span class="xt-sync-icon" aria-hidden="true">⚡</span><span class="xt-sync-label">補抓帳號舊書籤</span>';
+    document.body.appendChild(fab);
+    if (isInstagram) logPlatform("Mounted floating bubble on instagram.com.");
+    else logPlatform(`Mounted floating bubble on ${location.hostname}.`);
+    try {
+      const saved = JSON.parse(localStorage.getItem(syncFabPositionKey) || "null");
+      if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) {
+        const position = setSyncFabPosition(fab, saved.left, saved.top);
+        fab.dataset.xtLeft = String(position.left);
+        fab.dataset.xtTop = String(position.top);
+      }
+    } catch (error) {
+      console.warn("Unable to restore saved bookmark sync button position:", error);
+    }
+    bindSyncFabDrag(fab);
+  }
+
+  function detectInstagramUsername() {
+    if (!isInstagram) return "";
+    const reserved = new Set([
+      "explore", "reels", "direct", "accounts", "saved", "p", "reel",
+      "stories", "notifications", "emails", "about", "developer"
+    ]);
+    const candidates = [];
+    const navLinks = document.querySelectorAll('nav a[href^="/"], header a[href^="/"]');
+    navLinks.forEach((link) => {
+      const match = link.getAttribute("href")?.match(/^\/([A-Za-z0-9._]+)\/?$/);
+      if (!match) return;
+      const username = match[1];
+      if (!reserved.has(username.toLowerCase())) candidates.push(username);
+    });
+    if (!candidates.length) {
+      document.querySelectorAll('a[href^="/"][aria-label*="profile" i], a[href^="/"][title*="profile" i]').forEach((link) => {
+        const match = link.getAttribute("href")?.match(/^\/([A-Za-z0-9._]+)\/?$/);
+        if (match && !reserved.has(match[1].toLowerCase())) candidates.push(match[1]);
+      });
+    }
+    return candidates[0] || "";
+  }
+
+  async function persistInstagramUsername(username) {
+    const safe = String(username || "").replace(/^@/, "").replace(/[^A-Za-z0-9._]/g, "").slice(0, 30);
+    if (!safe) return "";
+    const stored = await chrome.storage.local.get(["igUsername", "settings"]);
+    const settings = { ...(stored.settings || {}) };
+    await chrome.storage.local.set({
+      igUsername: safe,
+      settings: { ...settings, igUsername: safe }
+    });
+    return safe;
+  }
+
+  async function ensureInstagramSavedRoute() {
+    if (!isInstagram) return;
+    if (!hasPendingBackfill()) return;
+    if (isSavedPage()) {
+      consumePendingBackfill();
+      setTimeout(openBackfillModal, 400);
+      return;
+    }
+    const stored = await chrome.storage.local.get(["igUsername", "settings"]);
+    let username = stored.igUsername || stored.settings?.igUsername || "";
+    if (!username) username = detectInstagramUsername();
+    if (!username && !igPromptShown) {
+      igPromptShown = true;
+      const answer = window.prompt("IG 帳號名稱（不含 @）:");
+      username = answer || "";
+    }
+    if (XTBackfillUtils.isInstagramUsername(username)) {
+      setPendingBackfill();
+      await persistInstagramUsername(username);
+      const savedUrl = XTBackfillUtils.canonicalSavedUrl("instagram", username);
+      location.replace(savedUrl);
+    } else {
+      logPlatform("Saved-page navigation cancelled; a valid IG username is required.", "WARN");
+    }
+  }
+
+  window.addEventListener("resize", () => {
+    const fab = document.getElementById("xt-sync-fab-btn");
+    if (!syncFabCustomPosition || !fab) return;
+    const rect = fab.getBoundingClientRect();
+    const position = setSyncFabPosition(fab, rect.left, rect.top);
+    fab.dataset.xtLeft = String(position.left);
+    fab.dataset.xtTop = String(position.top);
+    if (syncPanel) positionSyncPanel(syncPanel);
+  });
+
+  async function openSyncPanel() {
+    if (syncPanel) return;
+    injectStyles();
+    const st = await chrome.runtime.sendMessage({ type: "GET_STATE" });
+    const cfg = st?.settings || {};
+
+    const panel = document.createElement("div");
+    panel.className = "xt-sync-panel";
+    panel.innerHTML = `
+      <div class="xt-sync-head">
+        <span>${isX ? "X" : "Threads"} 舊書籤補抓</span>
+        <button class="xt-bm-close" id="xt-sync-close">✕</button>
+      </div>
+      <div class="xt-sync-log" id="xt-sync-log"></div>
+      <div style="font-size:12px; color:var(--xt-muted);" id="xt-sync-s1-label">1. 掃描進度：尚未開始</div>
+      <div class="xt-sync-bar-wrap"><div class="xt-sync-bar" id="xt-sync-s1-bar"></div></div>
+      <div style="font-size:12px; color:var(--xt-muted);" id="xt-sync-s2-label">2. AI 分類歸檔：等待中</div>
+      <div class="xt-sync-bar-wrap"><div class="xt-sync-bar" id="xt-sync-s2-bar"></div></div>
+      <details style="margin-bottom:10px;font-size:12px;color:var(--xt-muted);">
+        <summary style="cursor:pointer;">進階選項（預設上限 100 則）</summary>
+        <div class="xt-sync-row"><span>掃描上限</span><input class="xt-bm-input" id="xt-sync-max" type="number" min="10" max="500" style="max-width:80px;" /></div>
+        <div class="xt-sync-row"><span>遇連續 10 則重複自動停</span><input id="xt-sync-autostop" type="checkbox" /></div>
+      </details>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="xt-bm-primary" id="xt-sync-start">開始一鍵補抓並分類</button>
+        <button class="xt-sync-sec" id="xt-sync-pause">暫停並保留已擷取</button>
+      </div>
+    `;
+    document.body.appendChild(panel);
+    syncPanel = panel;
+    positionSyncPanel(panel);
+
+    panel.querySelector("#xt-sync-max").value = cfg.maxScan || 100;
+    panel.querySelector("#xt-sync-autostop").checked = cfg.autoStopDupes !== false;
+
+    const pushLog = (txt, level = "INFO") => logPlatform(txt, level);
+    pushLog("Ready. Keep this tab in the foreground and start the scan.", "INFO", "INIT");
+
+    panel.querySelector("#xt-sync-close").onclick = () => {
+      syncPaused = true;
+      backfillActive = false;
+      panel.remove();
+      syncPanel = null;
+    };
+    panel.querySelector("#xt-sync-pause").onclick = () => {
+      if (syncRunning) {
+        syncPaused = true;
+        backfillActive = false;
+        pushLog("Pause requested; saved posts will be kept for classification.", "WARN", "SYNC");
+      }
+    };
+
+    panel.querySelector("#xt-sync-start").onclick = async () => {
+      if (syncRunning) return;
+      if (!isSavedPage()) {
+        pushLog("Backfill blocked outside a saved page.", "WARN");
+        return;
+      }
+      syncRunning = true;
+      backfillActive = true;
+      syncPaused = false;
+      try {
+      const maxScan = Math.max(1, parseInt(panel.querySelector("#xt-sync-max").value, 10) || 100);
+      const autoStop = panel.querySelector("#xt-sync-autostop").checked;
+      await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", settings: { maxScan, autoStopDupes: autoStop } });
+
+      const curState = await chrome.runtime.sendMessage({ type: "GET_STATE" });
+      const existingKeys = new Set(curState?.deletedKeys || []);
+      (curState?.bookmarks || []).forEach((b) => {
+        if (b.postId) existingKeys.add(b.postId);
+        if (b.url) existingKeys.add(b.url);
+      });
+
+      const capturedMap = new Map();
+      let consecDupes = 0;
+      let stagnant = 0;
+      let lastHeight = 0;
+      const emptyScanBrake = XTBackfillUtils.createEmptyScanBrake();
+      let afterScroll = false;
+      let dupeStop = false;
+      pushLog(`Scanning ${isX ? "X" : "Threads"} bookmarks (limit: ${maxScan})...`, "INFO", "SCAN");
+
+      while (!syncPaused && isSavedPage() && backfillActive && capturedMap.size < maxScan && stagnant < 4) {
+        const nodes = isX ? document.querySelectorAll(activeSelectors().postContainer) : document.querySelectorAll(activeSelectors().permalinkSelector);
+        let foundNewInPass = false;
+        let parsedInPass = 0;
+        let sampleReason = nodes.length ? "post permalink" : (isX ? "no tweet articles" : "no post links");
+        for (const node of nodes) {
+          if (syncPaused || dupeStop || capturedMap.size >= maxScan) break;
+          const container = isX ? node : findSinglePostContainer(node);
+          const snap = parsePostSnapshot(container);
+          if (!snap?.postId) {
+            if (isX) sampleReason = extractXIdentity(container).error || "post ID";
+            continue;
+          }
+          parsedInPass++;
+
+          if (existingKeys.has(snap.postId) || existingKeys.has(snap.url)) {
+            consecDupes++;
+            if (autoStop && consecDupes >= 10) {
+              pushLog("Stopped after finding 10 consecutive saved bookmarks.", "INFO", "SCAN");
+              dupeStop = true;
+              break;
+            }
+            continue;
+          }
+          if (!capturedMap.has(snap.postId)) {
+            consecDupes = 0;
+            capturedMap.set(snap.postId, snap);
+            foundNewInPass = true;
+            panel.querySelector("#xt-sync-s1-label").textContent = `1. 掃描進度：${capturedMap.size} / ${maxScan}`;
+            panel.querySelector("#xt-sync-s1-bar").style.width = `${Math.min(100, Math.round((capturedMap.size / maxScan) * 100))}%`;
+          }
+        }
+        if (syncPaused || dupeStop || capturedMap.size >= maxScan) break;
+        if (emptyScanBrake.record(parsedInPass, afterScroll)) {
+          pushLog(`Auto-stopped: 0 ${isX ? "tweets" : "posts"} parsed after 3 scrolls (articlesFound=${nodes.length}, sampleReason=${sampleReason})`, "ERROR");
+          break;
+        }
+        window.scrollBy(0, 780);
+        afterScroll = true;
+        await sleep(1100);
+        const h = document.body.scrollHeight;
+        if (parsedInPass && !foundNewInPass && h === lastHeight) stagnant++;
+        else stagnant = 0;
+        lastHeight = h;
+      }
+
+      const items = [...capturedMap.values()];
+      pushLog(`Scan complete: captured ${items.length} new posts.`, "INFO", "SCAN");
+      if (!items.length) return;
+      if (!isSavedPage()) pushLog("Left the saved page; saving captured posts anyway.", "WARN");
+
+      const batchSize = 15;
+      let processed = 0;
+      let savedTotal = 0;
+      let ruleTotal = 0;
+      let aiTotal = 0;
+      for (let i = 0; i < items.length; i += batchSize) {
+        const chunk = items.slice(i, i + batchSize);
+        const res = await chrome.runtime.sendMessage({ type: "AI_CLASSIFY_BATCH", items: chunk });
+        if (!res?.ok) { pushLog("Classification failed.", "ERROR", "ERR"); break; }
+        savedTotal += res.savedCount ?? chunk.length;
+        ruleTotal += res.ruleCount ?? 0;
+        aiTotal += res.aiCount ?? 0;
+        processed += chunk.length;
+        panel.querySelector("#xt-sync-s2-bar").style.width = `${Math.round((processed / items.length) * 100)}%`;
+        panel.querySelector("#xt-sync-s2-label").textContent = `2. AI 分類歸檔：${processed} / ${items.length}`;
+        pushLog(`Classification progress: ${processed}/${items.length} posts.`, "INFO", "AI");
+      }
+      if (processed === items.length) {
+        pushLog(`Saved ${savedTotal} bookmarks (${ruleTotal} rule, ${aiTotal} AI)`, "INFO", "SYNC");
+        pushLog("Backfill and classification complete.", "INFO", "SYNC");
+      }
+      } catch {
+        pushLog("Backfill stopped after an unexpected page error.", "ERROR");
+      } finally {
+        syncRunning = false;
+        backfillActive = false;
+      }
+    };
+  }
+
+  const instagramSeen = new Set();
+  let instagramParsedEvents = 0;
+  function sanitizeInstagramItem(item) {
+    if (!item || typeof item !== "object") return null;
+    const url = XTInstagramNormalizer.normalizePostUrl(item.url);
+    if (!url) return null;
+    const postId = url.match(/\/(?:p|reel|reels)\/([^/]+)\//)?.[1];
+    if (!postId) return null;
+    let imageUrl = "";
+    try {
+      const image = new URL(item.imageUrl || item.media?.[0] || "");
+      if (image.protocol === "https:" &&
+          (image.hostname.endsWith(".cdninstagram.com") || image.hostname.endsWith(".fbcdn.net"))) {
+        imageUrl = image.href;
+      }
+    } catch {}
+    const engagement = typeof item.engagement === "number" && Number.isFinite(item.engagement) &&
+      item.engagement >= 0 ? item.engagement : undefined;
+    const parsedDate = Date.parse(item.postDate || "");
+    return {
+      id: `instagram_${postId}`,
+      postId,
+      platform: "instagram",
+      url,
+      author: typeof item.author === "string" ? item.author.replace(/[^\w.@-]/g, "").slice(0, 82) : "",
+      text: typeof item.text === "string" ? item.text.slice(0, 500) : "",
+      imageUrl,
+      media: imageUrl ? [imageUrl] : [],
+      ...(item.hasVideo === true ? { hasVideo: true } : {}),
+      ...(typeof item.thumbData === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.thumbData) &&
+        item.thumbData.length < 400000 ? { thumbData: item.thumbData } : {}),
+      ...(engagement !== undefined ? { engagement } : {}),
+      ...(Number.isFinite(parsedDate) ? { postDate: new Date(parsedDate).toISOString() } : {})
+    };
+  }
+
+  function logInstagram(message, level = "INFO") { logPlatform(message, level); }
+
+  async function saveInstagramItem(rawItem, category, explicitlyRequested = false) {
+    if (!explicitlyRequested && (!isSavedPage() || !backfillActive)) return false;
+    const item = sanitizeInstagramItem(rawItem);
+    if (!item || instagramSeen.has(item.id)) return false;
+    instagramSeen.add(item.id);
+    if (category) item.category = category;
+    const result = await chrome.runtime.sendMessage({ type: "SAVE_BOOKMARK", item });
+    if (!result?.ok) {
+      instagramSeen.delete(item.id);
+      logInstagram("A bookmark could not be saved.", "ERROR");
+      return false;
+    }
+    return true;
+  }
+
+  function collectInstagramDomItems() {
+    const items = new Map();
+    const anchors = [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"]')];
+    const currentPost = /^\/(?:p|reel|reels)\/[A-Za-z0-9_-]+\/?$/.test(location.pathname);
+    if (currentPost) anchors.unshift(document.body);
+    for (const anchor of anchors) {
+      const container = anchor === document.body ? document.body :
+        anchor.closest("article, [role='dialog']") || findSinglePostContainer(anchor);
+      const item = sanitizeInstagramItem(parseInstagramSnapshot(container));
+      if (item) items.set(item.id, item);
+    }
+    return [...items.values()];
+  }
+
+  function isInstagramLoginOrChallenge() {
+    return /\/(?:accounts\/login|challenge|checkpoint)(?:\/|$)/.test(location.pathname) ||
+      !!document.querySelector('form[action*="login"], input[name="username"], [data-testid*="challenge"]');
+  }
+
+  async function runInstagramBackfill() {
+    if (syncRunning) return;
+    if (!isSavedPage()) {
+      logInstagram("Open the Instagram saved posts page to start backfill.", "WARN");
+      return;
+    }
+    syncRunning = true;
+    backfillActive = true;
+    syncPaused = false;
+    let stagnant = 0;
+    let previousHeight = 0;
+    let previousSavedCount = instagramSeen.size;
+    let previousParsedEvents = instagramParsedEvents;
+    const emptyScanBrake = XTBackfillUtils.createEmptyScanBrake();
+    let afterScroll = false;
+    let autoStopped = false;
+    logInstagram("Backfill started; scrolling at a rate-limited pace.");
+    try {
+      const bufferedItems = instagramSavedBuffer.flush(isSavedPage());
+      if (bufferedItems.length) {
+        logInstagram(`Flushing ${bufferedItems.length} buffered saved posts.`);
+        for (const item of bufferedItems) {
+          if (!isSavedPage() || !backfillActive) break;
+          await saveInstagramItem(item, "待讀清單");
+        }
+      }
+      while (!syncPaused && stagnant < 3) {
+        if (!isSavedPage() || !backfillActive) break;
+        if (isInstagramLoginOrChallenge()) {
+          logInstagram("Backfill stopped because Instagram requires login or verification.", "WARN");
+          break;
+        }
+        const items = collectInstagramDomItems();
+        const observedNetworkItems = instagramParsedEvents > previousParsedEvents;
+        previousParsedEvents = instagramParsedEvents;
+        for (const item of items) await saveInstagramItem(item, "待讀清單");
+        if (emptyScanBrake.record(items.length + Number(observedNetworkItems), afterScroll)) {
+          const articlesFound = document.querySelectorAll("article").length;
+          logInstagram(`Auto-stopped: 0 posts parsed after 3 scrolls (articlesFound=${articlesFound}, sampleReason=no supported post permalink)`, "ERROR");
+          autoStopped = true;
+          break;
+        }
+        const height = document.documentElement.scrollHeight;
+        const savedCount = instagramSeen.size;
+        if (items.length && height === previousHeight && savedCount === previousSavedCount) stagnant++;
+        else stagnant = 0;
+        previousHeight = height;
+        previousSavedCount = savedCount;
+        if (stagnant >= 3) break;
+        window.scrollBy({ top: Math.max(400, Math.floor(window.innerHeight * 0.7)), behavior: "smooth" });
+        afterScroll = true;
+        await sleep(1800 + Math.floor(Math.random() * 701));
+      }
+      if (syncPaused) logInstagram("Backfill paused; captured bookmarks were kept.", "WARN");
+      else if (!isSavedPage() || !backfillActive) logInstagram("Backfill stopped after leaving the saved page.", "WARN");
+      else if (!autoStopped && !isInstagramLoginOrChallenge()) logInstagram(`Backfill finished; ${instagramSeen.size} items observed.`);
+    } catch {
+      logInstagram("Backfill stopped after an unexpected page error.", "ERROR");
+    } finally {
+      syncRunning = false;
+      backfillActive = false;
+    }
+  }
+
+  function openInstagramBackfillPanel() {
+    if (syncPanel || !isSavedPage()) return;
+    injectStyles();
+    const panel = document.createElement("div");
+    panel.className = "xt-sync-panel";
+    panel.innerHTML = `
+      <div class="xt-sync-head"><span>IG bookmark backfill</span><button class="xt-bm-close" type="button">✕</button></div>
+      <div class="xt-sync-log" id="xt-sync-log"></div>
+      <div style="display:flex;gap:6px;">
+        <button class="xt-bm-primary" id="xt-ig-start" type="button">補抓 IG 書籤</button>
+        <button class="xt-sync-sec" id="xt-ig-pause" type="button">Pause</button>
+      </div>
+    `;
+    document.body.appendChild(panel);
+    syncPanel = panel;
+    positionSyncPanel(panel);
+    panel.querySelector(".xt-bm-close").onclick = () => {
+      syncPaused = true;
+      backfillActive = false;
+      panel.remove();
+      syncPanel = null;
+    };
+    panel.querySelector("#xt-ig-start").onclick = runInstagramBackfill;
+    panel.querySelector("#xt-ig-pause").onclick = () => { syncPaused = true; backfillActive = false; };
+    logInstagram("Ready on the Instagram saved posts page.");
+  }
+
+  if (isInstagram) {
+    window.addEventListener("message", (event) => {
+      const message = event.data;
+      if (event.source !== window || event.origin !== location.origin ||
+          message?.source !== "xt-instagram-bookmark-capture" ||
+          message?.type !== "SAVED_ITEMS" || !Array.isArray(message.items)) return;
+      syncInstagramSavedBufferRoute();
+      if (!isSavedPage()) return;
+      for (const rawItem of message.items.slice(0, 100)) {
+        const item = sanitizeInstagramItem(rawItem);
+        if (!item) continue;
+        if (backfillActive) {
+          instagramParsedEvents++;
+          saveInstagramItem(item).catch(() => logInstagram("A captured bookmark could not be saved.", "ERROR"));
+        } else {
+          instagramSavedBuffer.add(item, true);
+        }
+      }
+    });
+  }
+
+  async function handleUnsavePost(message) {
+    if (!platform || message.platform !== platform) return { status: "unavailable" };
+    if (isInstagramLoginOrChallenge() ||
+        /\/(?:i\/flow\/login|login|accounts\/login|challenge|checkpoint)(?:\/|$)/.test(location.pathname) ||
+        !!document.querySelector('input[name="username"], input[name="password"], form[action*="login"]')) {
+      return { status: "login" };
+    }
+    let targetUrl;
+    try {
+      const parsed = new URL(message.targetUrl);
+      if (parsed.protocol !== "https:" || parsed.origin !== location.origin ||
+          parsed.pathname !== location.pathname) return { status: "unavailable" };
+      targetUrl = parsed;
+    } catch {
+      return { status: "unavailable" };
+    }
+    const targetPlatform = XTBackfillUtils.platformForHost(targetUrl.hostname);
+    const validPostPath = targetPlatform === "x"
+      ? /^\/(?:[^/]+\/status\/\d+|i\/status\/\d+)\/?$/.test(targetUrl.pathname)
+      : targetPlatform === "threads"
+        ? /^\/(?:t\/[A-Za-z0-9_-]+|@?[A-Za-z0-9._]+\/post\/[A-Za-z0-9_-]+)\/?$/.test(targetUrl.pathname)
+        : targetPlatform === "instagram" && /^\/(?:p|reel|reels)\/[A-Za-z0-9_-]+\/?$/.test(targetUrl.pathname);
+    if (!validPostPath) return { status: "unavailable" };
+    const pageText = String(document.body?.innerText || "").slice(0, 12000).toLowerCase();
+    if (/post (?:isn.t available|unavailable|not found)|page isn.t available|content isn.t available|broken link|404 not found/.test(pageText)) {
+      return { status: "unavailable" };
+    }
+    let candidates = [];
+    if (platform === "x") {
+      candidates = [...document.querySelectorAll('button[data-testid="removeBookmark"], button[aria-label]')]
+        .filter((button) => button.getAttribute("data-testid") === "removeBookmark" ||
+          /remove\s+bookmark|移除書籤|取消書籤/i.test(button.getAttribute("aria-label") || ""));
+    } else {
+      const activeLabel = /(?:remove.*(?:saved|bookmark)|un.?save|(?:saved|bookmarked))/i;
+      candidates = [...document.querySelectorAll("button")].filter((button) => {
+        const label = button.getAttribute("aria-label") || "";
+        const testId = button.getAttribute("data-testid") || "";
+        return activeLabel.test(label) || /(?:unbookmark|removebookmark)/i.test(testId) ||
+          (platform === "instagram" && [...button.querySelectorAll("svg[aria-label]")].some((svg) =>
+            /^remove$/i.test(svg.getAttribute("aria-label") || "")));
+      });
+    }
+    candidates = candidates.filter((button) => !button.disabled && button.isConnected);
+    if (candidates.length !== 1) return { status: "not-saved" };
+    candidates[0].click();
+    return { status: "removed" };
+  }
+
+  function pageRepairState() {
+    return XTRepairUtils.classifyPage({
+      pathname: location.pathname,
+      text: String(document.body?.innerText || "").slice(0, 4000),
+      hasLoginForm: !!document.querySelector('input[name="username"], input[name="password"], form[action*="login"]') ||
+        isInstagramLoginOrChallenge()
+    });
+  }
+
+  function extractThreadsPageViews() {
+    if (!isThreads) return null;
+    const headerNodes = document.querySelectorAll('header, [role="banner"], h1, h2, [dir="auto"], span');
+    let best = null;
+    let checked = 0;
+    for (const el of headerNodes) {
+      if (checked++ > 60) break;
+      const txt = String(el.textContent || "").trim();
+      if (!txt || txt.length > 40) continue;
+      const m = txt.match(/^([\d.,]+\s*(?:萬|万|[kKmM])?)\s*(?:次瀏覽|views?)$/i);
+      if (m) {
+        const val = XTBackfillUtils.parseMetricValue(m[1]);
+        if (val !== null && (best === null || val > best)) best = val;
+      }
+    }
+    return best;
+  }
+
+  function hasThreadsPageHeader(el, startEl) {
+    return [...el.querySelectorAll('[dir="auto"], h1, h2, header, span')].some((node) =>
+      !node.contains(startEl) &&
+      /^(?:串文|thread|[\d.,]+\s*(?:萬|万|[kKmM])?\s*(?:次瀏覽|views?))$/i.test(node.textContent.trim()));
+  }
+
+  function findRepairContainer(postId) {
+    if (isInstagram) {
+      const start = document.querySelector("article video, article img, main video, main img") ||
+        document.querySelector("article, main");
+      return start ? findInstagramPostContainer(start) : null;
+    }
+    const containers = [...document.querySelectorAll(activeSelectors().postContainer)];
+    if (isThreads && postId) {
+      const link = [...document.querySelectorAll('a[href*="/post/"]')]
+        .find((el) => el.getAttribute("href")?.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1] === postId);
+      if (link) {
+        const single = findSinglePostContainer(link);
+        const singleHasBody = single && XTRepairUtils.validBodyText(XTBackfillUtils.extractThreadsText(single, ""), "");
+        const singleHasMedia = single && (!!single.querySelector("video") || [...single.querySelectorAll("img")].some(XTRepairUtils.isRealPostImage));
+        if (single && (singleHasBody || singleHasMedia)) return single;
+        // Multi-part thread (e.g. 1/3 + 2/3): climb past header-only row without entering the top page header.
+        let cur = link.parentElement;
+        for (let depth = 0; depth < 14 && cur && cur !== document.body; depth++) {
+          if (hasThreadsPageHeader(cur, link)) break;
+          const hasAction = !!cur.querySelector('button, [role="button"]');
+          const hasBody = XTRepairUtils.validBodyText(XTBackfillUtils.extractThreadsText(cur, ""), "");
+          const hasMedia = !!cur.querySelector("video") || [...cur.querySelectorAll("img")].some(XTRepairUtils.isRealPostImage);
+          if (hasAction && (hasBody || hasMedia)) return cur;
+          cur = cur.parentElement;
+        }
+        return single;
+      }
+    }
+    return containers.find((el) => postId && extractPostIdsInEl(el).has(postId)) ||
+      containers.find((el) => isX && postId && el.querySelector(`a[href*="/status/${postId}"]`)) ||
+      (isX ? containers[0] : null) || null;
+  }
+
+  async function handleRepairExtract(message) {
+    if (!platform || message.platform !== platform) return { status: "error" };
+    try {
+      const target = new URL(message.targetUrl);
+      const sameThreads = platform === "threads" &&
+        XTBackfillUtils.platformForHost(target.hostname) === "threads" &&
+        XTBackfillUtils.platformForHost(location.hostname) === "threads";
+      if (target.protocol !== "https:" || (target.origin !== location.origin && !sameThreads)) return { status: "error" };
+    } catch {
+      return { status: "error" };
+    }
+    const postId = String(message.postId || new URL(message.targetUrl).pathname.match(/\/(?:post|t|status)\/([A-Za-z0-9_-]+)/)?.[1] || "");
+    const detailFallback = () => {
+      const detailId = location.pathname.match(/^\/@[^/]+\/post\/([A-Za-z0-9_-]+)\/?$/)?.[1];
+      if (!isThreads || !postId || detailId !== postId) return null;
+      const main = document.querySelector('main, [role="main"]') || document.body;
+      const links = [...main.querySelectorAll('a[href*="/post/"]')];
+      const postLink = links.find((link) => link.getAttribute("href")?.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1] === postId);
+      if (!postLink) return null;
+      const nextLink = links.find((link) => (postLink.compareDocumentPosition(link) & 4) &&
+        link.getAttribute("href")?.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1] !== postId);
+      const inRegion = (el) => (postLink.compareDocumentPosition(el) & 4) &&
+        !postLink.contains(el) && (!nextLink || (el.compareDocumentPosition(nextLink) & 4) && !el.contains(nextLink));
+      const author = location.pathname.match(/^\/@([^/]+)/)?.[1] || "";
+      const parts = [...main.querySelectorAll('[dir="auto"]')]
+        .filter((el) => inRegion(el) && !el.closest('header, [role="banner"], h1, h2, h3, time, a, button, [role="button"]') &&
+          !el.parentElement?.closest('[dir="auto"]') && !el.querySelector('a[href*="/post/"]'))
+        .map((el) => XTBackfillUtils.cleanThreadsText(el.innerText || el.textContent, author))
+        .filter((text) => XTRepairUtils.validBodyText(text, author));
+      const images = [...main.querySelectorAll("img")].filter((img) => inRegion(img) && XTRepairUtils.isRealPostImage(img));
+      const videos = [...main.querySelectorAll("video")].filter(inRegion);
+      return { text: [...new Set(parts)].join("\n").slice(0, 500), images, videos };
+    };
+    let repairVideoContainer = null;
+    const polled = await XTRepairUtils.pollRepairPage(async (elapsed) => {
+      const state = pageRepairState();
+      const container = findRepairContainer(postId);
+      let snapshot = container ? parsePostSnapshot(container) : null;
+      let images = [...(container?.querySelectorAll("img") || [])].filter(XTRepairUtils.isRealPostImage);
+      let hasVideo = !!container?.querySelector("video");
+      let videoContainer = container;
+      if (isThreads && (!XTRepairUtils.validBodyText(snapshot?.text, snapshot?.author) || (!images.length && !hasVideo))) {
+        const fallback = detailFallback();
+        if (fallback) {
+          snapshot ||= { text: "", media: [], author: "" };
+          if (!XTRepairUtils.validBodyText(snapshot.text, snapshot.author)) snapshot.text = fallback.text;
+          if (!images.length && !hasVideo) {
+            images = fallback.images;
+            hasVideo = fallback.videos.length > 0;
+            if (!snapshot.media?.length && images.length) snapshot.media = [images[0].currentSrc || images[0].src];
+            if (hasVideo) videoContainer = {
+              querySelectorAll: (selector) => selector === "video" ? fallback.videos : selector === "img" ? fallback.images : []
+            };
+          }
+        }
+      }
+      const text = snapshot?.text || "";
+      const validText = XTRepairUtils.validBodyText(text, snapshot?.author);
+      const waitingForThreadsVideo = isThreads && hasVideo && elapsed < 3000 &&
+        (!validText || !images.some((img) => img.complete && img.naturalWidth >= 180));
+      const hasContent = !!snapshot && !waitingForThreadsVideo && (validText || hasVideo || images.length > 0);
+      if (snapshot && !validText) snapshot.text = "";
+      if (snapshot && hasVideo) snapshot.hasVideo = true;
+      repairVideoContainer = videoContainer;
+      return { state, pageText: String(document.body?.innerText || "").slice(0, 12000), hasContent, snapshot };
+    }, { sleep });
+    if (polled.status !== "ok") return polled;
+    const snapshot = polled.snapshot;
+    if (snapshot.hasVideo && !snapshot.media?.length && !snapshot.thumbData) {
+      const container = repairVideoContainer;
+      if (container) {
+        await prepareVideoFrames(container);
+        const video = collectVideoInfo(container, true);
+        if (video.poster && !XTRepairUtils.isAvatarUrl(video.poster)) snapshot.media = [video.poster];
+        else if (video.thumbData) snapshot.thumbData = video.thumbData;
+      }
+    }
+    const media = (snapshot.media || []).filter((src) => /^https:\/\//i.test(src) && !XTRepairUtils.isAvatarUrl(src));
+    const pageViews = isThreads ? extractThreadsPageViews() : null;
+    const engagement = [snapshot.engagement, pageViews]
+      .filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0)
+      .reduce((max, v) => (max === null || v > max ? v : max), null);
+    return {
+      status: "ok",
+      text: snapshot.text || "",
+      media,
+      hasVideo: snapshot.hasVideo === true,
+      thumbData: typeof snapshot.thumbData === "string" ? snapshot.thumbData : "",
+      author: snapshot.author || "",
+      ...(engagement !== null ? { engagement } : {})
+    };
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.action === "xt_repair_extract") {
+      handleRepairExtract(message).then(sendResponse).catch(() => sendResponse({ status: "error" }));
+      return true;
+    }
+    if (message?.action === "xt_heal_self_check") {
+      try {
+        const fixture = document.createElement("div");
+        fixture.innerHTML = '<article data-testid="tweet"><a href="/private_user/status/123?token=secret">private post text</a><button aria-label="Bookmark" data-testid="bookmark"></button><button aria-label="secret-token"></button></article>';
+        const skeleton = JSON.stringify(XTSelectorHealer.buildPrivacyScrubbedDomSkeleton(fixture, "x"));
+        let rejected = 0;
+        for (const candidate of [{ evil: "x" }, { postContainer: "[" }, { saveButtonAriaRegex: "(a+)+" }]) {
+          try { XTSelectorHealer.validateSelectorOverride("x", candidate, document); } catch { rejected++; }
+        }
+        const merged = XTSelectorHealer.mergeSelectors("x", { postContainer: "section" }, document);
+        const reset = XTSelectorHealer.mergeSelectors("x", {}, document);
+        sendResponse({ ok: !/private_user|private post text|secret|123/.test(skeleton) && rejected === 3 &&
+          merged.postContainer === "section" && reset.postContainer === XTSelectorHealer.DEFAULT_SELECTORS.x.postContainer });
+      } catch {
+        sendResponse({ ok: false });
+      }
+      return true;
+    }
+    if (message?.action === "xt_heal_skeleton" || message?.action === "xt_heal_verify") {
+      try {
+        if (message.platform !== platform) throw new Error("Platform mismatch");
+        sendResponse(message.action === "xt_heal_skeleton"
+          ? { ok: true, skeleton: XTSelectorHealer.buildPrivacyScrubbedDomSkeleton(document, platform) }
+          : { ok: true, ...XTSelectorHealer.verifySelectors(document, platform, message.candidate) });
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+      return true;
+    }
+    if (message?.action === "xt_unsave_post") {
+      handleUnsavePost(message).then(sendResponse).catch(() => sendResponse({ status: "error" }));
+      return true;
+    }
+    if (message?.action === "xt_ig_backfill" && isInstagram) {
+      openBackfillModal();
+      sendResponse({ ok: true, bubbleMounted: !!document.getElementById("xt-sync-fab-btn") });
+      return true;
+    }
+    if (message?.action === "xt_ping" && platform) {
+      sendResponse({
+        ok: true,
+        platform: platform === "x" ? "X" : platform === "threads" ? "THREADS" : "IG",
+        bubbleMounted: !!document.getElementById("xt-sync-fab-btn")
+      });
+      return true;
+    }
+    if (message?.action === "xt_open_backfill_modal" && isSavedPage()) {
+      openBackfillModal();
+      sendResponse({ ok: true, platform, bubbleMounted: !!document.getElementById("xt-sync-fab-btn") });
+      return true;
+    }
+    return false;
+  });
+
+  const hookHistory = (fn) => function (...args) {
+    const out = fn.apply(this, args);
+    syncInstagramSavedBufferRoute();
+    setTimeout(() => {
+      mountSavedSyncFab();
+      if (isInstagram) { syncInstagramSavedBufferRoute(); ensureInstagramSavedRoute(); }
+      else if (isSavedPage() && hasPendingBackfill() && consumePendingBackfill()) setTimeout(openBackfillModal, 250);
+    }, 250);
+    closePopover();
+    return out;
+  };
+  history.pushState = hookHistory(history.pushState);
+  history.replaceState = hookHistory(history.replaceState);
+  window.addEventListener("popstate", () => {
+    syncInstagramSavedBufferRoute();
+    setTimeout(() => {
+      mountSavedSyncFab();
+      if (isInstagram) { syncInstagramSavedBufferRoute(); ensureInstagramSavedRoute(); }
+      else if (isSavedPage() && hasPendingBackfill() && consumePendingBackfill()) setTimeout(openBackfillModal, 250);
+    }, 250);
+    closePopover();
+  });
+  mountSavedSyncFab();
+  if (isInstagram) {
+    syncInstagramSavedBufferRoute();
+    ensureInstagramSavedRoute();
+    setTimeout(() => {
+      const username = detectInstagramUsername();
+      if (username) chrome.storage.local.get(["igUsername"]).then((stored) => {
+        if (!stored.igUsername) persistInstagramUsername(username);
+      }).catch(() => {});
+    }, 1200);
+  }
+  const mountObserver = new MutationObserver(() => {
+    syncInstagramSavedBufferRoute();
+    if (!document.getElementById("xt-sync-fab-btn")) mountSavedSyncFab();
+  });
+  mountObserver.observe(document.documentElement || document, { childList: true, subtree: true });
+  if (!isInstagram && isSavedPage() && hasPendingBackfill() && consumePendingBackfill()) {
+    setTimeout(openBackfillModal, 350);
+  }
+})();

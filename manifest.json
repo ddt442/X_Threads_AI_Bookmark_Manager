@@ -1,0 +1,90 @@
+{
+  "manifest_version": 3,
+  "name": "X · Threads · IG 智慧書籤管家",
+  "version": "2.8.21",
+  "description": "跟隨系統深淺模式、無感無限捲動、IndexedDB 輕量縮圖、Google Drive 雙向同步與一鍵 AI 整理。",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "windows",
+    "downloads",
+    "identity"
+  ],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://threads.net/*",
+    "https://threads.com/*",
+    "https://www.threads.net/*",
+    "https://www.threads.com/*",
+    "https://www.instagram.com/*",
+    "https://pbs.twimg.com/*",
+    "https://*.cdninstagram.com/*",
+    "https://*.fbcdn.net/*",
+    "https://api.deepseek.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://www.googleapis.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://threads.net/*",
+        "https://threads.com/*",
+        "https://www.threads.net/*",
+        "https://www.threads.com/*"
+      ],
+      "js": [
+        "backfill_utils.js",
+        "bookmark_cleanup_utils.js",
+        "repair_utils.js",
+        "selector_healer.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "instagram_normalize.js",
+        "instagram_main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "backfill_utils.js",
+        "bookmark_cleanup_utils.js",
+        "repair_utils.js",
+        "instagram_normalize.js",
+        "selector_healer.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

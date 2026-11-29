@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <title>X · Threads · IG 智慧書籤管家</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --surface: #ffffff; --card: #ffffff; --border: #e4e4e7;
+      --text: #18181b; --muted: #71717a; --accent: #0284c7; --accent-text: #ffffff;
+      --log-bg: #18181b; --log-text: #e4e4e7; --danger: #ef4444;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #09090b; --surface: #18181b; --card: #18181b; --border: #27272a;
+        --text: #f4f4f5; --muted: #a1a1aa; --accent: #38bdf8; --accent-text: #09090b;
+        --log-bg: #000000; --log-text: #d4d4d8; --danger: #f87171;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding-bottom: 80px; }
+    .topbar { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+    .topbar h2 { margin: 0; font-size: 16px; margin-right: auto; }
+    .header-popout { padding: 5px 9px; font-size: 11px; color: var(--muted); }
+    .cleanup-toggle { color: #92400e; background: #fffbeb; border-color: #f59e0b; padding: 5px 9px; font-size: 11px; }
+    @media (prefers-color-scheme: dark) { .cleanup-toggle { color: #fcd34d; background: #451a03; border-color: #b45309; } }
+    .backfill-menu { position: relative; }
+    .backfill-menu-list {
+      position: absolute; top: calc(100% + 5px); left: 0; z-index: 20; min-width: 170px;
+      padding: 5px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 9px; box-shadow: 0 8px 20px rgba(0,0,0,0.18);
+    }
+    .backfill-menu-list[hidden] { display: none; }
+    .backfill-menu-list button { width: 100%; text-align: left; border: 0; }
+    input, select, textarea {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 10px; font-size: 13px;
+    }
+    button {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 11px; font-size: 12px; cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: var(--accent-text); border: none; font-weight: 600; }
+    button.danger { color: var(--danger); border-color: var(--danger); }
+    .drive-pill { border-radius: 999px; font-weight: 600; }
+    .log-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--log-bg); color: var(--log-text); padding: 8px 20px; font-family: monospace; font-size: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .log-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .drawer { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 20px; display: none; }
+    .drawer.open { display: block; }
+    .layout { display: grid; grid-template-columns: 220px 1fr; gap: 18px; max-width: 1340px; margin: 18px auto; padding: 0 20px; }
+    .sidebar { display: flex; flex-direction: column; gap: 6px; }
+    .cat-item {
+      display: flex; justify-content: space-between; padding: 8px 12px; border-radius: 8px;
+      cursor: pointer; font-size: 13px; border: 1px solid transparent;
+    }
+    .cat-item.active { background: var(--surface); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .cat-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px; margin-bottom: 14px;
+    }
+    .sort-controls { display: flex; align-items: center; gap: 5px; }
+    .platform-filters { display: flex; align-items: center; gap: 4px; }
+    .platform-filter { padding: 5px 9px; font-size: 11px; }
+    .platform-filter.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    .cleanup-bar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      background: var(--surface); border: 1px solid #f59e0b; border-radius: 10px;
+      padding: 9px 12px; margin: -4px 0 14px;
+    }
+    .cleanup-bar[hidden] { display: none; }
+    .cleanup-bar strong { color: #b45309; font-size: 13px; margin-right: auto; }
+    @media (prefers-color-scheme: dark) { .cleanup-bar strong { color: #fbbf24; } }
+    .cleanup-bar label { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+    .cleanup-bar select { padding: 5px 7px; font-size: 11px; }
+    .cleanup-bar .danger { color: #b91c1c; border-color: #ef4444; }
+    .cleanup-age-badge { color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; }
+    @media (prefers-color-scheme: dark) { .cleanup-age-badge { color: #fcd34d; background: #451a03; border-color: #92400e; } }
+    #sort-mode { padding: 5px 8px; font-size: 12px; }
+    #btn-reshuffle { display: none; padding: 4px 8px; font-size: 12px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-items: start; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 8px; height: 398px; cursor: pointer; transition: border-color 0.15s; user-select: none;
+    }
+    .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .card-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }
+    .card-text-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1 1 auto; min-height: 0; }
+    .card-text {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+      max-height: calc(1.5em * 4); overflow: hidden;
+      font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text;
+    }
+    .btn-readmore { color: var(--accent); font-size: 12px; font-weight: 600; background: transparent; border: 0; padding: 0; }
+    .media-wrap { flex-shrink: 0; margin-top: auto; }
+    .card-media, .video-ph { width: 100%; height: 168px; border-radius: 8px; object-fit: cover; }
+    .pill { background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; font-size: 11px; }
+    .pill, .anomaly-badge { white-space: nowrap; flex-shrink: 0; }
+    .card-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: auto; }
+    .engagement-badge {
+      flex: 0 0 auto; color: var(--muted); background: var(--bg); border: 1px solid var(--border);
+      border-radius: 999px; padding: 2px 7px; font-size: 10px; white-space: nowrap;
+    }
+    .sticky-head { position: sticky; top: 0; z-index: 50; background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+    .sticky-head .topbar { background: transparent; }
+    .sticky-head .log-strip { background: rgba(0,0,0,0.82); }
+    .log-text.lv-ok, .log-row.lv-ok { color: #22c55e; }
+    .log-text.lv-warn, .log-row.lv-warn { color: #f59e0b; }
+    .log-text.lv-fail, .log-row.lv-fail { color: #ef4444; }
+    .log-actions { display: flex; gap: 6px; align-items: center; }
+    .log-chevron { padding: 1px 7px; font-size: 12px; background: transparent; color: var(--log-text); border-color: #3f3f46; }
+    .log-drawer { display: none; background: rgba(0,0,0,0.86); padding: 6px 20px 8px 44px; font-family: monospace; font-size: 11.5px; max-height: 240px; overflow: auto; border-bottom: 1px solid var(--border); }
+    .log-drawer.open { display: block; }
+    .log-row { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+    .capsule-wrap { position: sticky; top: calc(var(--head-h, 96px) + 8px); z-index: 40; margin-bottom: 14px; display: flex; }
+    .more-sep { width: 1px; height: 18px; background: var(--border); flex: 0 0 auto; }
+    .card-new { animation: card-in 0.45s ease both; }
+    @keyframes card-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: none; } }
+    .media-wrap { position: relative; }
+    .media-wrap .card-media { display: block; }
+    .video-ph { background: linear-gradient(135deg, #1e293b, #334155 55%, #0f172a); }
+    .play-badge {
+      position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; border-radius: 50%;
+      background: rgba(0,0,0,0.55); color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center;
+      padding-left: 2px; backdrop-filter: blur(4px); pointer-events: none;
+    }
+    .card-footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+    .footer-right { justify-self: end; }
+    .btn-trash { border: 1px solid transparent; background: transparent; color: #ef4444; font-size: 14px; padding: 3px 8px; border-radius: 999px; }
+    .btn-trash:hover { background: rgba(239,68,68,0.14); border-color: #ef4444; }
+    .btn-rescrape { border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 12px; line-height: 1; width: 22px; height: 22px; padding: 0; border-radius: 999px; cursor: pointer; }
+    .btn-rescrape:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+    .btn-rescrape:disabled { cursor: progress; opacity: 0.75; }
+    .btn-rescrape.loading { animation: xt-spin 0.9s linear infinite; color: var(--accent); }
+    @keyframes xt-spin { to { transform: rotate(360deg); } }
+    .dead-flag { color: #ef4444; border-color: #ef4444; }
+    #btn-repair.running { border-color: var(--accent); }
+    #btn-repair-stop { color: #ef4444; }
+    .xt-toast {
+      position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+      background: rgba(24,24,27,0.92); color: #f4f4f5; padding: 9px 16px; border-radius: 999px; font-size: 13px;
+      border: 1px solid #3f3f46; z-index: 1000; transition: opacity 0.2s, transform 0.2s;
+    }
+    .xt-toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .xt-tip {
+      position: fixed; z-index: 1100; max-width: 260px; padding: 9px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45;
+      color: #f4f4f5; background: rgba(24,24,27,0.78); border: 1px solid rgba(255,255,255,0.14);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      opacity: 0; pointer-events: none; transition: opacity 0.12s;
+    }
+    .xt-tip.show { opacity: 1; }
+    .xt-tip strong { display: block; margin-bottom: 2px; }
+    .xt-tip em { display: block; margin-top: 4px; color: #a1a1aa; font-style: normal; font-size: 11px; }
+    @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } }
+  </style>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <div class="sticky-head" id="sticky-head">
+  <div class="topbar">
+    <h2>X · Threads · IG 智慧書籤管家 <span style="font-size:12px;color:var(--muted);">v2.8.21</span></h2>
+    <input id="filter-search" type="text" placeholder="搜尋書籤、作者、關鍵字..." style="width:210px;" />
+    <button class="cleanup-toggle" id="btn-cleanup-toggle" type="button" aria-expanded="false" data-tip-title="過期清理" data-tip-desc="檢視超過門檻（6 個月～2 年）的陳舊書籤並批次清理。" data-tip-hint="點擊開啟清理檢視">🧹 過期清理 (0)</button>
+    <button id="btn-dedup" type="button" data-tip-title="一鍵去重" data-tip-desc="掃描重複書籤（相同網址，或相同作者與前 50 字），保留最新且資料最完整者。" data-tip-hint="點擊立即清理">🧬 去重</button>
+    <div class="backfill-menu">
+      <button class="primary" id="btn-backfill-menu" type="button" aria-expanded="false" aria-haspopup="true" data-tip-title="補抓書籤" data-tip-desc="從 X / Threads / IG 的收藏頁補抓既有書籤。" data-tip-hint="點擊選擇平台">📥 補抓書籤 ▾</button>
+      <div class="backfill-menu-list" id="backfill-menu-list" hidden>
+        <button id="btn-go-x-bm" type="button">補抓 X 書籤</button>
+        <button id="btn-go-saved" type="button">補抓 Threads 書籤</button>
+        <button id="btn-go-ig-bm" type="button">補抓 IG 書籤</button>
+      </div>
+    </div>
+    <button class="drive-pill" id="btn-sync-drive" data-tip-title="Drive 同步" data-tip-desc="與 Google Drive 雙向同步書籤與分類。" data-tip-hint="點擊開始同步">⚪ Drive 未連線</button>
+    <button id="btn-repair" type="button" aria-expanded="false" data-tip-title="異常檢視" data-tip-desc="檢視並以低速安全佇列修復異常書籤" data-tip-hint="點擊開啟異常檢視">🔧 異常檢視 (0)</button>
+          <button id="btn-self-check" data-tip-title="自我健檢" data-tip-desc="檢查設定、儲存空間與各平台分頁的內容腳本是否正常。" data-tip-hint="結果顯示於下方日誌">🛠️ 自我健檢</button>
+    <button id="btn-heal" type="button" data-tip-title="AI 自癒" data-tip-desc="平台改版導致擷取失敗時，由 AI 推論新的選擇器並熱套用。" data-tip-hint="點擊開啟修復面板">🩹 AI 自癒</button>
+    <button class="header-popout" id="btn-open-window" type="button" title="在獨立視窗開啟">↗ 獨立視窗</button>
+    <button id="btn-toggle-settings">⚙️ 設定</button>
+    <button id="btn-export-json">匯出 JSON</button>
+    <button id="btn-export-md">匯出 MD</button>
+    <button id="btn-import">匯入</button>
+    <input type="file" id="file-import" accept=".json" style="display:none;" />
+  </div>
+
+  <div class="log-strip">
+    <button class="log-chevron" id="btn-log-toggle" type="button" aria-expanded="false" aria-controls="log-drawer" aria-label="展開日誌">▸</button>
+    <span class="log-text" id="dash-log">就緒</span>
+    <span class="log-actions">
+      <button id="btn-undo-del" style="display:none;padding:3px 8px;font-size:11px;">↩️ 復原刪除</button>
+      <button id="btn-copy-log" style="padding:3px 8px;font-size:11px;">📋 複製診斷包</button>
+      <button id="btn-clear-log" style="padding:3px 8px;font-size:11px;">清空</button>
+    </span>
+  </div>
+  <div class="log-drawer" id="log-drawer"><div id="log-drawer-list"></div></div>
+  </div>
+
+  <div class="drawer" id="settings-drawer">
+    <div style="max-width:1180px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;">
+      <div>
+        <div style="font-weight:600;margin-bottom:8px;">AI 與快取設定（僅存本機）</div>
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <select id="cfg-provider"><option value="gemini">Google Gemini</option><option value="deepseek">DeepSeek</option></select>
+          <select id="cfg-model" aria-label="AI 模型" style="flex:1;min-width:0;"></select>
+        </div>
+        <input id="cfg-custom-model" type="text" placeholder="輸入自訂模型名稱" aria-label="自訂模型名稱" hidden style="width:100%;margin-bottom:8px;" />
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input id="cfg-gemini-key" type="password" placeholder="Gemini API Key" style="flex:1;min-width:0;" />
+          <input id="cfg-deepseek-key" type="password" placeholder="DeepSeek API Key" style="flex:1;min-width:0;" />
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:10px;">
+          <input id="cfg-cache-thumbs" type="checkbox" /> 啟用 480px WebP 縮圖快取
+        </label>
+        <label for="cfg-ig-username" style="display:block;font-size:12px;margin-bottom:4px;">IG 帳號名稱（補抓珍藏用，不含 @）</label>
+        <input id="cfg-ig-username" type="text" placeholder="IG 帳號名稱（補抓珍藏用，不含 @）" maxlength="30" style="width:100%;margin-bottom:10px;" />
+        <div style="display:flex;gap:8px;">
+          <button class="primary" id="btn-save-cfg">儲存全部設定</button>
+          <button id="btn-test-ai">測試 AI 連線</button>
+        </div>
+      </div>
+
+      <div>
+        <div style="font-weight:600;margin-bottom:8px;">本機關鍵字規則（關鍵字 => 分類）</div>
+        <textarea id="cfg-keyword-rules" rows="6" style="width:100%;font-family:monospace;"></textarea>
+      </div>
+
+      <div>
+        <div style="font-weight:600;margin-bottom:8px;">Google Drive 同步設定（drive.file）</div>
+        <button class="primary" id="btn-connect-drive" type="button">連結並同步 Google Drive</button>
+        <p class="drive-note">僅讀寫你的同步檔案，絕不會上傳 API 金鑰、權杖或密碼。</p>
+        <details class="drive-advanced" id="drive-advanced">
+          <summary>進階：自訂 Google Cloud OAuth（開發者／自架用）</summary>
+          <label for="cfg-gdrive-client-id">OAuth Client ID</label>
+          <input id="cfg-gdrive-client-id" type="text" placeholder="貼上 Google OAuth Client ID" />
+          <button id="btn-reset-drive-client" type="button">↺ 還原預設</button>
+          <label for="cfg-redirect-uri">你的專屬重新導向 URI（填進 Google Cloud 用）：</label>
+          <div class="drive-redirect">
+            <input id="cfg-redirect-uri" type="text" readonly />
+            <button id="btn-copy-redirect" type="button">複製 URI</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div id="cat-list"></div>
+      <div style="display:flex;gap:6px;margin-top:8px;">
+        <input id="new-cat-name" type="text" placeholder="新增分類..." style="flex:1;min-width:0;" />
+        <button id="btn-add-cat">+</button>
+      </div>
+    </aside>
+
+    <main>
+      <div class="capsule-wrap">
+      <div class="capsule" id="capsule">
+        <div class="capsule-top">
+        <div class="capsule-basic">
+          <span class="count-pill" id="cat-toolbar-info">全部書籤</span>
+          <span class="count-pill" id="bulk-count" hidden style="color:var(--accent);">已選 0</span>
+          <button id="btn-sel-all-cat">☑ 全選</button>
+          <button id="btn-sel-none">☐ 清除</button>
+          <button class="danger" id="btn-del-selected">🗑️ 刪除</button>
+        </div>
+        <button class="capsule-handle" id="capsule-handle" type="button" aria-expanded="false" aria-label="展開更多工具">▾</button>
+        </div>
+        <div class="capsule-drawer" inert>
+        <div class="capsule-more">
+          <div class="capsule-more-content">
+          <span class="more-sep"></span>
+          <div class="platform-filters" role="group" aria-label="平台篩選">
+            <button class="platform-filter active" type="button" data-platform="all" aria-pressed="true">全部</button>
+            <button class="platform-filter" type="button" data-platform="x" aria-pressed="false">X</button>
+            <button class="platform-filter" type="button" data-platform="threads" aria-pressed="false">Threads</button>
+            <button class="platform-filter" type="button" data-platform="instagram" aria-pressed="false">IG</button>
+          </div>
+          <span class="more-sep"></span>
+          <select id="bulk-target-cat" aria-label="目標分類"></select>
+          <button class="primary" id="btn-bulk-move">搬移分類</button>
+          <button id="btn-apply-rules">⚡ 套用關鍵字</button>
+          <button class="primary" id="btn-ai-sort-cat">🤖 AI 整理</button>
+          <button id="btn-bulk-md">匯出 MD</button>
+          <span class="more-sep"></span>
+          <div class="sort-controls">
+            <select id="sort-mode" aria-label="書籤排序方式">
+              <option value="newest">最新加入</option>
+              <option value="oldest">最早加入</option>
+              <option value="engagement_desc">🔥 貼文熱度高→低</option>
+              <option value="author">👤 依作者集中</option>
+              <option value="random">🎲 隨機重排</option>
+            </select>
+            <button id="btn-reshuffle" type="button" aria-label="重新隨機排列" title="重新隨機排列">↻</button>
+          </div>
+          </div>
+        </div>
+        </div>
+      </div>
+      </div>
+
+      <div class="repair-bar" id="repair-bar" hidden>
+        <div class="repair-row">
+          <strong>🔧 異常書籤修復檢視</strong>
+          <span class="pill" id="repair-count">共 0 則待修</span>
+          <select id="repair-batch-mode" aria-label="修復批次上限">
+            <option value="20">單批上限 20 則</option>
+            <option value="50">單批上限 50 則</option>
+            <option value="all" selected>全部（每 20 則自動冷卻 45s）</option>
+          </select>
+          <button class="primary" id="btn-start-repair" type="button">▶ 開始修復全部 (0)</button>
+          <button class="danger" id="btn-repair-stop" type="button" hidden>⏹️ 停止</button>
+        </div>
+        <div class="repair-row" id="reason-filters" role="group" aria-label="異常原因篩選">
+          <button class="reason-filter active" type="button" data-reason="all" aria-pressed="true">全部異常 (0)</button>
+          <button class="reason-filter" type="button" data-reason="missing-thumbnail" aria-pressed="false">缺縮圖 (0)</button>
+          <button class="reason-filter" type="button" data-reason="bad-body" aria-pressed="false">異常內文 (0)</button>
+          <button class="reason-filter" type="button" data-reason="avatar-thumbnail" aria-pressed="false">誤抓頭貼 (0)</button>
+          <button class="reason-filter" type="button" data-reason="broken-image" aria-pressed="false">破圖 (0)</button>
+        </div>
+        <div id="repair-progress-wrap" hidden>
+          <div id="repair-progress-label" aria-live="polite"></div>
+          <div class="repair-progress-track"><div id="repair-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+        </div>
+      </div>
+
+      <div class="cleanup-bar" id="cleanup-bar" hidden>
+        <strong>⏳ 陳舊書籤清理檢視</strong>
+        <select id="cleanup-threshold" aria-label="陳舊書籤門檻">
+          <option value="180">超過 6 個月</option>
+          <option value="365" selected>超過 1 年</option>
+          <option value="730">超過 2 年</option>
+        </select>
+        <label><input id="cleanup-sync-unsave" type="checkbox" /> 同步取消原站（X / Threads / IG）真實收藏（低速安全排隊）</label>
+        <button class="danger" id="btn-cleanup-delete" type="button">🗑️ 清理所選 (0)</button>
+        <button id="btn-stop-unsave-queue" type="button" hidden>⏹️ 停止排隊</button>
+      </div>
+
+      <div class="cards" id="cards-grid"></div>
+      <div id="scroll-sentinel" style="height:28px;"></div>
+    </main>
+  </div>
+
+  <button class="scroll-top" id="btn-scroll-top" type="button" aria-label="回到頂端"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
+
+  <dialog id="readmore-modal" aria-labelledby="readmore-title">
+    <div class="readmore-header">
+      <div>
+        <h3 id="readmore-title"></h3>
+        <div class="readmore-meta"><span id="readmore-platform"></span><span class="pill" id="readmore-category"></span></div>
+      </div>
+      <button id="readmore-close-x" type="button" aria-label="關閉">✕</button>
+    </div>
+    <div id="readmore-body">
+      <p id="readmore-text"></p>
+      <img id="readmore-media" alt="貼文媒體預覽" hidden />
+    </div>
+    <footer class="readmore-footer">
+      <a id="readmore-link" href="#" target="_blank" rel="noopener noreferrer">開啟原貼文 ↗</a>
+      <button id="readmore-close" type="button">關閉</button>
+    </footer>
+  </dialog>
+  <dialog id="heal-modal">
+    <h3>🩹 AI 選擇器自癒修復 (Self-Healing)</h3>
+    <p>診斷會將去隱私結構傳送至已設定的 AI 引擎；規則僅儲存於本機。為避免不安全的正規表示式，僅接受簡單文字及替代選項。</p>
+    <label>平台 <select id="heal-platform">
+      <option value="x">X (x.com)</option>
+      <option value="threads">Threads (threads.com)</option>
+      <option value="instagram">Instagram (instagram.com)</option>
+    </select></label>
+    <ol id="heal-steps">
+      <li>擷取去隱私 DOM 骨架 <span>—</span></li>
+      <li>呼叫 AI 推論新版 JSON 選擇器 <span>—</span></li>
+      <li>現場沙盒驗證 <span>—</span></li>
+      <li>熱套用至本機規則 <span>—</span></li>
+    </ol>
+    <p id="heal-detail" role="status"></p>
+    <pre id="heal-preview"></pre>
+    <div class="heal-actions">
+      <button class="primary" id="heal-start" type="button">🩹 開始 AI 診斷修復</button>
+      <button id="heal-copy" type="button">📋 複製帶 DOM 診斷包</button>
+      <button id="heal-reset" type="button">↩️ 還原預設規則</button>
+      <button id="heal-close" type="button">關閉</button>
+    </div>
+  </dialog>
+  <script src="bookmark_cleanup_utils.js"></script>
+<script src="repair_utils.js"></script>
+  <script src="selector_healer.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>
