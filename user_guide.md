@@ -1,6 +1,6 @@
 # X · Threads · IG 智慧書籤管家 — 新手入門指南
 
-剛安裝好 **X · Threads · IG 智慧書籤管家**（[Chrome 線上應用程式商店頁面](https://www.google.com/search?q=https://chromewebstore.google.com/detail/fohcokagajgodpffdcnocfocdnibmgjl)）嗎？這份指南會一步一步帶你完成 API 申請與測試、日常收藏、補抓舊書籤，以及用 AI 自動分類整理，大約 3～5 分鐘就能上手。
+剛安裝好 **X · Threads · IG 智慧書籤管家**（[Chrome 線上應用程式商店頁面](https://chromewebstore.google.com/detail/fohcokagajgodpffdcnocfocdnibmgjl)）嗎？這份指南會一步一步帶你完成 API 申請與測試、日常收藏、補抓舊書籤，以及用 AI 自動分類整理，大約 3～5 分鐘就能上手。
 
 ## 第一步：釘選擴充功能並打開儀表板
 
