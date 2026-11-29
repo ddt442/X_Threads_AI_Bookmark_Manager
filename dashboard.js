@@ -28,6 +28,8 @@ let selectedIds = new Set();
 let lastClickedIndex = -1;
 let activeObjectUrls = [];
 let lastDeletedItems = [];
+let lastDeletedCategory = null;
+let lastDeletedCategoryMode = null;
 let randomOrderIds = [];
 
 function driveClientId(value) {
@@ -301,7 +303,8 @@ function renderLogs() {
       list.appendChild(row);
     });
   }
-  document.getElementById("btn-undo-del").style.display = lastDeletedItems.length ? "inline-block" : "none";
+  document.getElementById("btn-undo-del").style.display =
+    lastDeletedItems.length || lastDeletedCategory ? "inline-block" : "none";
 }
 
 let toastTimer = null;
@@ -424,7 +427,32 @@ function renderCategories() {
   const makeItem = (key, label, count) => {
     const div = document.createElement("div");
     div.className = `cat-item ${activeCat === key ? "active" : ""}`;
-    div.innerHTML = `<span>${label}</span><span>${count}</span>`;
+    div.dataset.categoryKey = key;
+    const name = document.createElement("span");
+    name.className = "cat-item-label";
+    name.textContent = label;
+    const number = document.createElement("span");
+    number.className = "cat-item-count";
+    number.textContent = String(count);
+    div.append(name, number);
+    if (key === "all") {
+      const spacer = document.createElement("span");
+      spacer.className = "category-delete-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      div.appendChild(spacer);
+    } else {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "category-delete-button";
+      remove.textContent = "−";
+      remove.title = `刪除分類「${label}」`;
+      remove.setAttribute("aria-label", `刪除分類「${label}」`);
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openCategoryDeleteModal(key);
+      });
+      div.appendChild(remove);
+    }
     div.onclick = () => {
       activeCat = key;
       lastClickedIndex = -1;
@@ -444,6 +472,77 @@ function renderCategories() {
     opt.textContent = c;
     sel.appendChild(opt);
   });
+}
+
+function openCategoryDeleteModal(category) {
+  const count = state.bookmarks.filter((bookmark) => (bookmark.category || "待讀清單") === category).length;
+  const modal = document.getElementById("category-delete-modal");
+  const options = document.getElementById("category-delete-options");
+  const moveRadio = options.querySelector('input[value="move"]');
+  const deleteRadio = options.querySelector('input[value="delete"]');
+  const target = document.getElementById("category-delete-target");
+  const targetWrap = target.closest(".category-delete-target");
+  const warning = document.getElementById("category-delete-warning");
+
+  document.getElementById("category-delete-summary").textContent = count
+    ? `「${category}」目前有 ${count} 則書籤。刪除分類前，請選擇搬移書籤或一併刪除。`
+    : `「${category}」目前沒有書籤。確定要刪除這個分類嗎？`;
+  target.replaceChildren();
+  for (const name of state.categories.filter((item) => item !== category)) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    target.appendChild(option);
+  }
+  const hasTarget = target.options.length > 0;
+  options.hidden = count === 0;
+  targetWrap.hidden = !hasTarget;
+  moveRadio.disabled = !hasTarget;
+  moveRadio.checked = hasTarget;
+  deleteRadio.checked = !hasTarget;
+  warning.hidden = count === 0 || !deleteRadio.checked;
+  options.querySelectorAll('input[name="category-delete-mode"]').forEach((radio) => {
+    radio.onchange = () => { warning.hidden = count === 0 || !deleteRadio.checked; };
+  });
+  document.getElementById("category-delete-confirm").textContent = count ? "確認刪除分類" : "刪除分類";
+  modal.dataset.category = category;
+  modal.showModal();
+}
+
+async function confirmCategoryDeletion() {
+  const modal = document.getElementById("category-delete-modal");
+  const category = modal.dataset.category;
+  const count = state.bookmarks.filter((bookmark) => (bookmark.category || "待讀清單") === category).length;
+  const mode = count
+    ? (document.querySelector('input[name="category-delete-mode"]:checked')?.value || "delete")
+    : "delete";
+  const target = document.getElementById("category-delete-target").value;
+  if (count && mode === "move" && (!target || target === category || !state.categories.includes(target))) {
+    showToast("請選擇有效的目標分類。");
+    return;
+  }
+
+  const result = await chrome.runtime.sendMessage({
+    type: "DELETE_CATEGORY",
+    category,
+    mode,
+    targetCategory: mode === "move" ? target : ""
+  });
+  if (!result?.ok) {
+    showToast(`刪除分類失敗：${result?.error || "請稍後再試。"}`);
+    return;
+  }
+  modal.close();
+  lastDeletedCategory = category;
+  lastDeletedCategoryMode = mode;
+  lastDeletedItems = Array.isArray(result.bookmarks) ? result.bookmarks : [];
+  selectedIds.clear();
+  if (activeCat === category) activeCat = "all";
+  updateBulkBar();
+  showToast(mode === "move"
+    ? `已刪除分類並搬移 ${result.moved || 0} 則書籤，可用「復原刪除」還原`
+    : `已刪除分類${result.deleted || 0 ? `與 ${result.deleted} 則書籤` : ""}，可用「復原刪除」還原`);
+  await loadState({ preserveGrid: true });
 }
 
 function updateBulkBar() {
@@ -646,6 +745,41 @@ async function runRepairSelfCheck() {
     message: ok ? "[PASS] In-place card patcher preserved scrollY and renderedCount." : "[FAIL] In-place card patcher check failed." }).catch(() => {});
 }
 
+async function runCategoryDeleteRimSelfCheck() {
+  let ok = false;
+  try {
+    const rows = [...document.querySelectorAll("#cat-list .cat-item")];
+    const allRow = rows.find((row) => row.dataset.categoryKey === "all");
+    const customRows = rows.filter((row) => row.dataset.categoryKey !== "all");
+    const allProtected = !!allRow && !allRow.querySelector(".category-delete-button");
+    const customControls = customRows.length === state.categories.length &&
+      customRows.every((row) => row.querySelector(".category-delete-button")?.type === "button");
+    const columns = rows.map((row) => getComputedStyle(row).gridTemplateColumns);
+    const aligned = columns.length > 0 && columns.every((value) => value === columns[0]);
+    const [cssText, jsText] = await Promise.all([
+      fetch(chrome.runtime.getURL("dashboard.css")).then((response) => response.text()),
+      fetch(chrome.runtime.getURL("dashboard.js")).then((response) => response.text())
+    ]);
+    const rimStyles = cssText.includes("linear-gradient(135deg, #38bdf8, #818cf8)") &&
+      [".cat-item:hover::after", ".cat-item:focus-within::after", ".capsule:hover::after",
+        ".capsule:focus-within::after", ".card:hover::after", ".card:focus-within::after",
+        ".topbar button:focus-visible::after", ".capsule button:focus-visible::after",
+        ".sidebar button:focus-visible::after"].every((selector) => cssText.includes(selector)) &&
+      cssText.includes("transition: opacity .22s ease");
+    const deleteWiring = jsText.includes('remove.className = "category-delete-button"') &&
+      jsText.includes("event.stopPropagation()") && jsText.includes("openCategoryDeleteModal(key)");
+    ok = allProtected && customControls && aligned && rimStyles && deleteWiring;
+  } catch {
+    ok = false;
+  }
+  await chrome.runtime.sendMessage({
+    type: "LOG_EVENT", scope: "DIAG", level: ok ? "INFO" : "ERROR",
+    message: ok
+      ? "[PASS] Sidebar category-delete protection, custom controls/alignment, and Variant B hover rim styles/wiring verified."
+      : "[FAIL] Sidebar category-delete protection/alignment or Variant B hover rim styles/wiring check failed."
+  }).catch(() => {});
+}
+
 function updateCardDetails(card, bookmark, index) {
   card.dataset.id = bookmark.id;
   card.dataset.filteredIndex = String(index);
@@ -670,6 +804,8 @@ async function deleteSingleBookmark(bookmark) {
   const res = await chrome.runtime.sendMessage({ type: "BULK_DELETE", ids: [bookmark.id] });
   if (!res?.ok) return;
   if (Array.isArray(res.removed) && res.removed.length) lastDeletedItems = res.removed;
+  lastDeletedCategory = null;
+  lastDeletedCategoryMode = null;
   selectedIds.delete(bookmark.id);
   updateBulkBar();
   showToast(`已刪除 1 則書籤（${bookmark.author || "未知作者"}），可用「復原刪除」救回`);
@@ -906,6 +1042,12 @@ async function updateCardsAfterMutation(previousRenderedCount, previousBookmarkI
   grid.querySelectorAll(".card").forEach((card) => {
     if (!filteredIds.has(card.dataset.id)) removeBookmarkCard(card);
   });
+  const bookmarksById = new Map(state.bookmarks.map((bookmark) => [bookmark.id, bookmark]));
+  const filteredIndexById = new Map(currentFiltered.map((bookmark, index) => [bookmark.id, index]));
+  grid.querySelectorAll(".card").forEach((card) => {
+    const bookmark = bookmarksById.get(card.dataset.id);
+    if (bookmark) updateCardDetails(card, bookmark, filteredIndexById.get(bookmark.id) ?? 0);
+  });
   const restoredCount = currentFiltered.filter((bookmark) => !previousBookmarkIds.has(bookmark.id)).length;
   renderedCount = Math.min(currentFiltered.length, previousRenderedCount + restoredCount);
 
@@ -963,6 +1105,8 @@ async function performDeleteSelected() {
   const res = await chrome.runtime.sendMessage({ type: "BULK_DELETE", ids });
   if (!res?.ok) return;
   if (Array.isArray(res.removed)) lastDeletedItems = res.removed;
+  lastDeletedCategory = null;
+  lastDeletedCategoryMode = null;
   if (syncUnsave && res.removed?.length) {
     const logQueueStartFailure = () => {
       chrome.runtime.sendMessage({
@@ -1125,6 +1269,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-toggle-settings").onclick = () => document.getElementById("settings-drawer").classList.toggle("open");
   document.getElementById("btn-self-check").onclick = async () => {
     await chrome.runtime.sendMessage({ type: "SELF_CHECK" });
+    await runCategoryDeleteRimSelfCheck();
     await runRepairSelfCheck();
     await runReadMoreSelfCheck();
     await loadState();
@@ -1230,11 +1375,26 @@ document.addEventListener("DOMContentLoaded", async () => {
     await loadState();
   };
 
+  document.getElementById("category-delete-cancel").onclick = () => {
+    document.getElementById("category-delete-modal").close();
+  };
+  document.getElementById("category-delete-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await confirmCategoryDeletion();
+  });
+
   document.getElementById("btn-undo-del").onclick = async () => {
-    if (!lastDeletedItems.length) return;
-    const result = await chrome.runtime.sendMessage({ type: "RESTORE_BOOKMARKS", items: lastDeletedItems });
+    if (!lastDeletedItems.length && !lastDeletedCategory) return;
+    const result = await chrome.runtime.sendMessage({
+      type: "RESTORE_BOOKMARKS",
+      items: lastDeletedItems,
+      categories: lastDeletedCategory ? [lastDeletedCategory] : [],
+      replaceExisting: lastDeletedCategoryMode === "move"
+    });
     if (!result?.ok) return;
     lastDeletedItems = [];
+    lastDeletedCategory = null;
+    lastDeletedCategoryMode = null;
     await loadState({ preserveGrid: true });
   };
   const buildDiagnosticReport = async () => {

@@ -53,8 +53,22 @@
     .layout { display: grid; grid-template-columns: 220px 1fr; gap: 18px; max-width: 1340px; margin: 18px auto; padding: 0 20px; }
     .sidebar { display: flex; flex-direction: column; gap: 6px; }
     .cat-item {
-      display: flex; justify-content: space-between; padding: 8px 12px; border-radius: 8px;
+      display: grid; grid-template-columns: minmax(0, 1fr) 3.25rem 1.75rem; align-items: center;
+      gap: 6px; padding: 8px 12px; border-radius: 15px;
       cursor: pointer; font-size: 13px; border: 1px solid transparent;
+    }
+    .cat-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cat-item-count { text-align: right; font-variant-numeric: tabular-nums; }
+    .category-delete-spacer { width: 1.75rem; }
+    .category-delete-button {
+      width: 1.75rem; height: 1.75rem; padding: 0; display: inline-flex; align-items: center;
+      justify-content: center; border-radius: 8px; color: var(--muted);
+      background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+      border-color: color-mix(in srgb, var(--border) 70%, var(--surface));
+      font-size: 17px; line-height: 1; transition: color .2s, border-color .2s, background .2s;
+    }
+    .category-delete-button:hover, .category-delete-button:focus-visible {
+      color: #ef4444; border-color: #ef4444; background: rgba(239, 68, 68, .1);
     }
     .cat-item.active { background: var(--surface); border-color: var(--accent); color: var(--accent); font-weight: 600; }
     .cat-toolbar {
@@ -83,7 +97,7 @@
     #btn-reshuffle { display: none; padding: 4px 8px; font-size: 12px; }
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-items: start; }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 15px; padding: 14px;
       display: flex; flex-direction: column; gap: 8px; height: 398px; cursor: pointer; transition: border-color 0.15s; user-select: none;
     }
     .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -161,7 +175,7 @@
 <body>
   <div class="sticky-head" id="sticky-head">
   <div class="topbar">
-    <h2>X · Threads · IG 智慧書籤管家 <span style="font-size:12px;color:var(--muted);">v2.8.21</span></h2>
+    <h2>X · Threads · IG 智慧書籤管家 <span style="font-size:12px;color:var(--muted);">v2.8.22</span></h2>
     <input id="filter-search" type="text" placeholder="搜尋書籤、作者、關鍵字..." style="width:210px;" />
     <button class="cleanup-toggle" id="btn-cleanup-toggle" type="button" aria-expanded="false" data-tip-title="過期清理" data-tip-desc="檢視超過門檻（6 個月～2 年）的陳舊書籤並批次清理。" data-tip-hint="點擊開啟清理檢視">🧹 過期清理 (0)</button>
     <button id="btn-dedup" type="button" data-tip-title="一鍵去重" data-tip-desc="掃描重複書籤（相同網址，或相同作者與前 50 字），保留最新且資料最完整者。" data-tip-hint="點擊立即清理">🧬 去重</button>
@@ -247,7 +261,7 @@
 
   <div class="layout">
     <aside class="sidebar">
-      <div id="cat-list"></div>
+      <div id="cat-list" class="cat-list"></div>
       <div style="display:flex;gap:6px;margin-top:8px;">
         <input id="new-cat-name" type="text" placeholder="新增分類..." style="flex:1;min-width:0;" />
         <button id="btn-add-cat">+</button>
@@ -360,6 +374,26 @@
       <a id="readmore-link" href="#" target="_blank" rel="noopener noreferrer">開啟原貼文 ↗</a>
       <button id="readmore-close" type="button">關閉</button>
     </footer>
+  </dialog>
+  <dialog id="category-delete-modal" aria-labelledby="category-delete-title">
+    <form method="dialog" id="category-delete-form">
+      <h3 id="category-delete-title">刪除自訂分類</h3>
+      <p id="category-delete-summary"></p>
+      <fieldset id="category-delete-options">
+        <legend>請選擇如何處理分類中的書籤</legend>
+        <label><input type="radio" name="category-delete-mode" value="move" checked /> 搬移至其他分類後刪除分類</label>
+        <div class="category-delete-target">
+          <label for="category-delete-target">目標分類</label>
+          <select id="category-delete-target"></select>
+        </div>
+        <label><input type="radio" name="category-delete-mode" value="delete" /> 同時刪除分類與其中所有書籤</label>
+        <p id="category-delete-warning" class="category-delete-warning">警告：此操作會永久移除分類中的書籤，並同步記錄刪除項目。</p>
+      </fieldset>
+      <div class="category-delete-actions">
+        <button id="category-delete-cancel" type="button">取消</button>
+        <button class="danger" id="category-delete-confirm" type="submit">確認刪除分類</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="heal-modal">
     <h3>🩹 AI 選擇器自癒修復 (Self-Healing)</h3>
