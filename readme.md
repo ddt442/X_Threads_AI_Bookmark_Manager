@@ -3,7 +3,7 @@
 <p>
   <img alt="Vibe Coding" src="https://img.shields.io/badge/Built%20with-Vibe%20Coding-8b5cf6?style=flat-square" />
   <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-38bdf8?style=flat-square" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.22-0284c7?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.23-0284c7?style=flat-square" />
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" />
 </p>
 
@@ -15,9 +15,11 @@
 
 * **適用瀏覽器**：Google Chrome、Microsoft Edge（Manifest V3）
 
+* **獨立儲存庫與本機根目錄**：[ddt442/X_Threads_AI_Bookmark_Manager](https://github.com/ddt442/X_Threads_AI_Bookmark_Manager)；`D:\Code\X_Threads_AI_Bookmark_Manager\X_Threads_AI_Bookmark_Manager`
+
 ## ✨ 關於本專案：Vibe Coding 實戰成果
 
-這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.22**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
+這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.23**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
 
 ## 核心特色
 
@@ -45,7 +47,9 @@
 
 * **兩段式異常修復與安全佇列**：內建 **「🔧 修復異常 / 異常檢視」**，Stage 1 快速解析失敗時自動升級 Stage 2 背景分頁實時重抓（無封面的影片會 seek `0.5s` 擷取畫面），支援依原因篩選並每 20 則自動冷卻 45 秒防風控。
 
-* **AI 選擇器自癒（Self-Healing）**：當 X / Threads / IG 前端改版導致擷取異常時，可透過 **「🩹 AI 自癒」** 進行去隱私 DOM 骨架採樣、AI 產出 JSON 選擇器並經沙盒驗證後熱套用（免重載插件，隨時可還原預設）。
+* **頁面內浮動霧面玻璃分類膠囊（X / Threads）**：點原站書籤按鈕後，以緊湊單列膠囊提供 **「⚡ 快速儲存」** 自動分類；游標移入或點 **「選分類 ▾」** 展開分類抽屜，也可直接新增分類並建立儲存。膠囊會依書籤按鈕位置自動向上翻轉並限制在視窗內，不推動頁面捲動。
+
+* **AI 選擇器自癒（Self-Healing）**：當 X / Threads / IG 前端改版導致擷取異常時，可透過 **「🩹 AI 自癒」** 進行去隱私 DOM 骨架採樣、AI 產出 JSON 選擇器並經沙盒驗證後熱套用（免重載插件，隨時可還原預設）。Threads 也支援以 `[data-pressable-container="true"]` 辨識貼文容器。
 
 * **完整清理與一鍵雲端同步**：
 
@@ -57,7 +61,7 @@
 
 * **14 項自我健檢與脫敏診斷包**：頂部可展開統一英文 Monospace 即時日誌，搭配 **「🛠️ 自我健檢」**（涵蓋 14 項核心模組檢查）與 **「📋 複製診斷包」**（Allowlist 脫敏保護 API Key）。
 
-* **自訂分類維護與雙色漸層互動效果（v2.8.22）**：分類列可將書籤搬至其他分類後刪除，或連同書籤一起刪除，並可一鍵復原；「全部書籤」保持受保護。互動控制項與卡片加入支援深淺色模式的天藍至靛藍漸層邊框。
+* **自訂分類維護與 Variant B 雙色漸層互動效果（v2.8.22）**：自訂分類列的 **「−」** 可選擇將書籤移至其他分類後刪除，或確認連同分類內書籤一起刪除；完成後可按 **「↩️ 復原刪除」** 一鍵還原。「全部書籤」保持受保護。互動控制項與卡片使用支援深淺色模式的 Variant B 天藍 `#38bdf8` 至靛藍 `#818cf8` 雙色漸層邊框。
 
 ## 安裝方式
 
@@ -100,6 +104,7 @@ X_Threads_AI_Bookmark_Manager/
 ├── repair_utils.js             # 兩段式異常書籤偵測與背景重抓修復工具
 ├── bookmark_cleanup_utils.js   # 書籤文字清理、實體解碼與過期判定
 ├── selector_healer.js          # AI 選擇器自癒引擎與規則熱套用
+├── capsule_utils.js            # 頁面內分類膠囊圖示與視窗防裁切定位
 ├── dashboard.html / .css / .js # 書籤牆主儀表板介面與互動邏輯
 ├── popup.html / popup.js       # 瀏覽器工具列彈出視窗
 ├── icons/                      # 擴充功能圖示（16 / 48 / 128px）
@@ -122,6 +127,8 @@ X_Threads_AI_Bookmark_Manager/
 
 ## 近期更新亮點
 
+* **v2.8.23**：X / Threads 收藏後改用可自動向上翻轉的浮動霧面玻璃分類膠囊；Threads AI 自癒新增 `[data-pressable-container="true"]` 貼文容器辨識，並加強隱私脫敏骨架、選擇器驗證與失敗診斷。
+
 * **v2.8.21**：Google Drive 同步改為預設一鍵連結（進階 OAuth 設定預設折疊並支援還原預設）；自我健檢擴充至 **14 項全綠燈通過（14 PASS, 0 WARN, 0 FAIL）**，X 補抓與 AI 分類流程實測穩定入庫。
 
 * **v2.8.20**：工具列升級為**雙層絲滑手風琴抽屜（Vertical Glass Accordion）**，徹底解決中寬度視窗橫向溢出問題，並支援游標懸停展開與下拉選單焦點鎖定。
@@ -129,6 +136,10 @@ X_Threads_AI_Bookmark_Manager/
 * **v2.8.19**：優化 `hasTruncatedText()` 與 Threads 回覆框雜訊過濾，消除正常貼文的「異常內文」誤判，並修正分類膠囊斷行。
 
 * **v2.8.18**：新增異常書籤專屬篩選檢視與分批自動冷卻修復佇列（實測批次修復 107/107 通過）。
+
+### Chrome Web Store 打包提醒
+
+準備上傳 Chrome Web Store 時，請只打包擴充功能執行所需檔案，並排除 `.git`、`tests`、`package.json`、`package-lock.json`、`.gitignore`、`.gitattributes`、`LICENSE`、`readme.md` 與 `user_guide.md`。
 
 ## License
 
