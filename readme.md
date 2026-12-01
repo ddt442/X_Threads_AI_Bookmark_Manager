@@ -3,7 +3,7 @@
 <p>
   <img alt="Vibe Coding" src="https://img.shields.io/badge/Built%20with-Vibe%20Coding-8b5cf6?style=flat-square" />
   <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-38bdf8?style=flat-square" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.23-0284c7?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.24-0284c7?style=flat-square" />
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" />
 </p>
 
@@ -19,7 +19,7 @@
 
 ## ✨ 關於本專案：Vibe Coding 實戰成果
 
-這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.23**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
+這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.24**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
 
 ## 核心特色
 
@@ -127,6 +127,8 @@ X_Threads_AI_Bookmark_Manager/
 
 ## 近期更新亮點
 
+* **v2.8.24**：改善 X / Threads 頁面內浮動分類膠囊的關閉操作，支援點擊或觸碰膠囊外、按 `Escape` 或點 **「✕」** 關閉；輸入框與選單焦點鎖定、原站取消收藏放行及頁面捲動位置皆維持正常。
+
 * **v2.8.23**：X / Threads 收藏後改用可自動向上翻轉的浮動霧面玻璃分類膠囊；Threads AI 自癒新增 `[data-pressable-container="true"]` 貼文容器辨識，並加強隱私脫敏骨架、選擇器驗證與失敗診斷。
 
 * **v2.8.21**：Google Drive 同步改為預設一鍵連結（進階 OAuth 設定預設折疊並支援還原預設）；自我健檢擴充至 **14 項全綠燈通過（14 PASS, 0 WARN, 0 FAIL）**，X 補抓與 AI 分類流程實測穩定入庫。
@@ -139,7 +141,7 @@ X_Threads_AI_Bookmark_Manager/
 
 ### Chrome Web Store 打包提醒
 
-準備上傳 Chrome Web Store 時，請只打包擴充功能執行所需檔案，並排除 `.git`、`tests`、`package.json`、`package-lock.json`、`.gitignore`、`.gitattributes`、`LICENSE` 及所有 `.md` 檔案。
+準備上傳 Chrome Web Store 時，請使用 `pack_store_zip.py` 打包擴充功能執行所需檔案；打包會排除 `.git`、`tests`、`package.json`、`package-lock.json`、`.gitignore`、`.gitattributes`、`LICENSE` 及所有 `.md` 檔案。
 
 ## License
 

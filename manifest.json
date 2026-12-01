@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X · Threads · IG 智慧書籤管家",
-  "version": "2.8.23",
+  "version": "2.8.24",
   "description": "跟隨系統深淺模式、無感無限捲動、IndexedDB 輕量縮圖、Google Drive 雙向同步與一鍵 AI 整理。",
   "permissions": [
     "storage",

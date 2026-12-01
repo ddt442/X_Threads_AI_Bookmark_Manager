@@ -33,7 +33,7 @@ def main():
             dirnames[:] = [d for d in dirnames if d.lower() not in EXCLUDE_DIRS]
             for fn in sorted(filenames):
                 lower = fn.lower()
-                if lower in EXCLUDE_FILES or lower.endswith((".zip", ".test.js")):
+                if lower in EXCLUDE_FILES or lower.endswith((".zip", ".test.js", ".md")):
                     continue
                 full_path = Path(dirpath) / fn
                 arcname = full_path.relative_to(ROOT).as_posix()
