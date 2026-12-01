@@ -36,6 +36,8 @@
     ? XTBookmarkCleanupUtils.createInstagramSavedBuffer(100) : null;
   const bypassSet = new WeakSet();
   let activePopover = null;
+  let activePopoverTrigger = null;
+  let focusLockedPointerTarget = null;
   let syncPanel = null;
   let syncRunning = false;
   let syncPaused = false;
@@ -506,11 +508,14 @@
   }
 
   function closePopover() {
+    focusLockedPointerTarget = null;
     if (activePopover) {
-      clearTimeout(activePopover.openTimer);
-      clearTimeout(activePopover.closeTimer);
-      activePopover.remove();
+      const pop = activePopover;
       activePopover = null;
+      activePopoverTrigger = null;
+      clearTimeout(pop.openTimer);
+      clearTimeout(pop.closeTimer);
+      pop.remove();
     }
   }
 
@@ -620,7 +625,8 @@
     pop.querySelector(".xt-bm-close").onclick = closePopover;
 
     let drawerOpen = false;
-    let focusLock = false;
+    const hasFocusedControl = () => pop.contains(document.activeElement) &&
+      document.activeElement.matches("input, select");
     const trigger = pop.querySelector(".xt-bm-trigger");
     const drawer = pop.querySelector(".xt-bm-drawer-inner");
     const setDrawer = (open) => {
@@ -629,26 +635,29 @@
       trigger.setAttribute("aria-expanded", String(open));
     };
     const scheduleDrawer = (open, delay) => {
+      if (activePopover !== pop) return;
       clearTimeout(pop.openTimer);
       clearTimeout(pop.closeTimer);
       const timerKey = open ? "openTimer" : "closeTimer";
       pop[timerKey] = setTimeout(() => {
-        if (open || !focusLock) setDrawer(open);
+        if (open || !hasFocusedControl()) setDrawer(open);
       }, delay);
     };
     pop.addEventListener("pointerenter", () => scheduleDrawer(true, 140));
     pop.addEventListener("pointerleave", () => {
-      if (!focusLock) scheduleDrawer(false, 280);
+      if (!hasFocusedControl()) scheduleDrawer(false, 280);
     });
     trigger.addEventListener("click", () => {
       clearTimeout(pop.openTimer);
       clearTimeout(pop.closeTimer);
       setDrawer(!drawerOpen);
     });
-    input.addEventListener("focus", () => { focusLock = true; });
-    input.addEventListener("blur", () => {
-      focusLock = false;
-      if (!pop.matches(":hover")) scheduleDrawer(false, 280);
+    pop.addEventListener("focusout", (event) => {
+      if (event.target.matches("input, select") &&
+          !(pop.contains(event.relatedTarget) && event.relatedTarget?.matches?.("input, select")) &&
+          !pop.matches(":hover")) {
+        scheduleDrawer(false, 280);
+      }
     });
 
     pop.style.left = "0px";
@@ -656,6 +665,7 @@
     pop.classList.add("xt-bm-measuring", "xt-bm-expanded");
     document.body.appendChild(pop);
     activePopover = pop;
+    activePopoverTrigger = btn;
     const expandedRect = pop.getBoundingClientRect();
     const collapsedHeight = pop.querySelector(".xt-bm-row").getBoundingClientRect().height + 14;
     pop.classList.remove("xt-bm-expanded");
@@ -677,6 +687,29 @@
     pop.classList.remove("xt-bm-measuring");
     if (isX) logPlatform("Opened category picker for bookmark");
   }
+
+  document.addEventListener("pointerdown", (e) => {
+    focusLockedPointerTarget = null;
+    if (!activePopover || activePopover.contains(e.target) || activePopoverTrigger?.contains(e.target)) return;
+    if (activePopover.contains(document.activeElement) && document.activeElement.matches("input, select")) {
+      focusLockedPointerTarget = e.target;
+      return;
+    }
+    closePopover();
+  }, true);
+
+  document.addEventListener("click", (e) => {
+    const lockedPointer = focusLockedPointerTarget === e.target;
+    focusLockedPointerTarget = null;
+    if (!activePopover || lockedPointer || activePopover.contains(e.target) ||
+        activePopoverTrigger?.contains(e.target) ||
+        (activePopover.contains(document.activeElement) && document.activeElement.matches("input, select"))) return;
+    closePopover();
+  }, true);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closePopover();
+  }, true);
 
   ["pointerdown", "mousedown", "click"].forEach((evtName) => {
     document.addEventListener(evtName, (e) => {
