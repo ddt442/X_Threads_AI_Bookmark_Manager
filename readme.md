@@ -47,7 +47,7 @@
 
 * **兩段式異常修復與安全佇列**：內建 **「🔧 修復異常 / 異常檢視」**，Stage 1 快速解析失敗時自動升級 Stage 2 背景分頁實時重抓（無封面的影片會 seek `0.5s` 擷取畫面），支援依原因篩選並每 20 則自動冷卻 45 秒防風控。
 
-* **頁面內浮動霧面玻璃分類膠囊（X / Threads）**：點原站書籤按鈕後，以緊湊單列膠囊提供 **「⚡ 快速儲存」** 自動分類；游標移入或點 **「選分類 ▾」** 展開分類抽屜，也可直接新增分類並建立儲存。膠囊會依書籤按鈕位置自動向上翻轉並限制在視窗內，不推動頁面捲動。
+* **頁面內浮動霧面玻璃分類膠囊（X / Threads）**：點原站書籤按鈕後，以緊湊單列膠囊提供 **「⚡ 快速儲存」** 自動分類；游標移入或點 **「選分類 ▾」** 展開分類抽屜，也可直接新增分類並建立儲存。點擊膠囊外、按 `Escape` 或 **「✕」** 可關閉；輸入框或選單有焦點時不會因外部點擊意外關閉。膠囊會依書籤按鈕位置自動向上翻轉並限制在視窗內，不推動頁面捲動。
 
 * **AI 選擇器自癒（Self-Healing）**：當 X / Threads / IG 前端改版導致擷取異常時，可透過 **「🩹 AI 自癒」** 進行去隱私 DOM 骨架採樣、AI 產出 JSON 選擇器並經沙盒驗證後熱套用（免重載插件，隨時可還原預設）。Threads 也支援以 `[data-pressable-container="true"]` 辨識貼文容器。
 
@@ -139,7 +139,7 @@ X_Threads_AI_Bookmark_Manager/
 
 ### Chrome Web Store 打包提醒
 
-準備上傳 Chrome Web Store 時，請只打包擴充功能執行所需檔案，並排除 `.git`、`tests`、`package.json`、`package-lock.json`、`.gitignore`、`.gitattributes`、`LICENSE`、`readme.md` 與 `user_guide.md`。
+準備上傳 Chrome Web Store 時，請只打包擴充功能執行所需檔案，並排除 `.git`、`tests`、`package.json`、`package-lock.json`、`.gitignore`、`.gitattributes`、`LICENSE` 及所有 `.md` 檔案。
 
 ## License
 
