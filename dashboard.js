@@ -768,15 +768,37 @@ async function runCategoryDeleteRimSelfCheck() {
       cssText.includes("transition: opacity .22s ease");
     const deleteWiring = jsText.includes('remove.className = "category-delete-button"') &&
       jsText.includes("event.stopPropagation()") && jsText.includes("openCategoryDeleteModal(key)");
-    ok = allProtected && customControls && aligned && rimStyles && deleteWiring;
+    const placement = XTBookmarkCapsuleUtils.computeCapsulePlacement(
+      { left: 250, width: 40, top: 350, bottom: 390 }, 320, 400, 280, 42, 220
+    );
+    const folderIcon = XTBookmarkCapsuleUtils.FOLDER_ICON_SVG;
+    const capsulePlacement = placement.flipUp && placement.left >= 12 &&
+      placement.left + 280 <= 308 && placement.bottom !== null;
+    const capsuleIcon = /width="14" height="14"/.test(folderIcon) &&
+      folderIcon.includes('stroke="#38bdf8"') && !folderIcon.includes("📁");
+    const threadsFixture = document.createElement("div");
+    threadsFixture.innerHTML = '<div data-pressable-container="true"><a href="/@diagnostic/post/1"></a><a href="/@diagnostic/post/1"></a><button aria-label="not safe"><svg aria-label="More"></svg></button><button aria-label="Save"></button></div>';
+    const threadsSkeleton = XTSelectorHealer.buildPrivacyScrubbedDomSkeleton(threadsFixture, "threads");
+    const threadsVerification = XTSelectorHealer.verifySelectors(threadsFixture, "threads", {
+      postContainer: XTSelectorHealer.DEFAULT_SELECTORS.threads.postContainer
+    });
+    const threadsEntry = threadsSkeleton.entries.find((entry) => entry.element.href);
+    const healerDiagnostic = !!threadsEntry?.parents.some((parent) => parent["data-pressable-container"] === "true") &&
+      threadsSkeleton.entries.some((entry) => entry.element["aria-label"] === "More") &&
+      new Set(threadsSkeleton.entries.map((entry) => JSON.stringify(entry))).size === threadsSkeleton.entries.length &&
+      threadsVerification.passed && threadsVerification.postsFound === 1 &&
+      XTSelectorHealer.formatStep3Failure("selector verification returned no matching posts", 0, 0) ===
+        "Step 3 failed (selector verification returned no matching posts; postsFound=0, buttonsFound=0); selectors were not applied.";
+    ok = allProtected && customControls && aligned && rimStyles && deleteWiring &&
+      capsulePlacement && capsuleIcon && healerDiagnostic;
   } catch {
     ok = false;
   }
   await chrome.runtime.sendMessage({
     type: "LOG_EVENT", scope: "DIAG", level: ok ? "INFO" : "ERROR",
     message: ok
-      ? "[PASS] Sidebar category-delete protection, custom controls/alignment, and Variant B hover rim styles/wiring verified."
-      : "[FAIL] Sidebar category-delete protection/alignment or Variant B hover rim styles/wiring check failed."
+      ? "[PASS] Sidebar/category styling, floating capsule placement/icon, Threads pressable-selector healing, and Step 3 safe diagnostics verified."
+      : "[FAIL] Sidebar/category styling, floating capsule, Threads selector healing, or Step 3 diagnostic check failed."
   }).catch(() => {});
 }
 

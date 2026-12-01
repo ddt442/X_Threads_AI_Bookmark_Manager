@@ -719,12 +719,26 @@ async function runHealing(platform) {
     step = 2;
     const { settings } = await getStorage();
     const candidate = await callAI(settings,
-      "Return a JSON object containing only updated CSS selectors and aria regex strings. Use only these keys: postContainer, permalinkSelector, saveButtonSelector, saveButtonAriaRegex, unsaveButtonAriaRegex, mediaSelector. Regex must use literal alternatives only, without quantifiers or groups. Do not output code.",
+      "Return a JSON object containing only updated CSS selectors and aria regex strings. Use only these keys: postContainer, permalinkSelector, saveButtonSelector, saveButtonAriaRegex, unsaveButtonAriaRegex, mediaSelector. Regex must be simple | separated literal alternatives, with no parentheses or quantifiers. Do not output code.",
       JSON.stringify({ platform, defaults: XTSelectorHealer.DEFAULT_SELECTORS[platform], skeleton }));
     await healProgress(step, "PASS", "AI returned a selector proposal.");
     step = 3;
-    const verified = await healingMessage(tab, "xt_heal_verify", platform, candidate);
-    if (!verified.passed) throw new Error(`Found ${verified.postsFound} posts, ${verified.buttonsFound} bookmark buttons`);
+    let verified;
+    let step3Reason = "selector verification request failed";
+    try {
+      verified = await healingMessage(tab, "xt_heal_verify", platform, candidate);
+      if (!verified.passed) {
+        step3Reason = "selector verification returned no matching posts";
+        throw new Error("Selector verification failed");
+      }
+    } catch {
+      const message = XTSelectorHealer.formatStep3Failure(step3Reason, verified?.postsFound, verified?.buttonsFound);
+      await healProgress(step, "FAIL", message);
+      return {
+        ok: false, step,
+        error: `Selector verification failed (postsFound=${Number.isSafeInteger(verified?.postsFound) ? verified.postsFound : 0}, buttonsFound=${Number.isSafeInteger(verified?.buttonsFound) ? verified.buttonsFound : 0}).`
+      };
+    }
     await healProgress(step, "PASS", `Found ${verified.postsFound} posts, ${verified.buttonsFound} bookmark buttons — PASS.`);
     step = 4;
     const currentTab = await chrome.tabs.get(tab.id);
@@ -735,7 +749,13 @@ async function runHealing(platform) {
     await healProgress(step, "PASS", "Verified selectors applied to local storage.");
     return { ok: true };
   } catch (error) {
-    await healProgress(step, "FAIL", `Step ${step} failed; selectors were ${applied ? "already applied" : "not applied"}.`);
+    if (step === 3 && !applied) {
+      await healProgress(step, "FAIL", XTSelectorHealer.formatStep3Failure(
+        "selector verification request failed", 0, 0
+      ));
+    } else {
+      await healProgress(step, "FAIL", `Step ${step} failed; selectors were ${applied ? "already applied" : "not applied"}.`);
+    }
     return { ok: false, step, error: applied ? "Selectors were applied, but reporting failed."
       : step === 2 ? "AI inference failed; check the configured engine and model." : error.message };
   } finally {
@@ -869,13 +889,13 @@ chrome.runtime.onInstalled.addListener(async () => {
     settings: st.settings,
     logs: st.logs
   });
-  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.22 is ready.");
+  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.23 is ready.");
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
-      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.22" }); return; }
+      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.23" }); return; }
       if (msg.type === "HEAL_RUN") { sendResponse(await runHealing(msg.platform)); return; }
       if (msg.type === "HEAL_SKELETON") {
         const tab = await findHealingTab(msg.platform);
@@ -1658,7 +1678,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await appendLog("INFO", "DIAG", `Self-check complete: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL.`);
         sendResponse({
           ok: true,
-          summary: `Self-check v2.8.22 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
+          summary: `Self-check v2.8.23 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
         });
         return;
       }

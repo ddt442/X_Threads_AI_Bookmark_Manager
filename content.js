@@ -61,14 +61,39 @@
         }
       }
       .xt-bm-popover {
-        position: fixed; z-index: 2147483647; width: 260px;
-        background: var(--xt-bg); color: var(--xt-text); border: 1px solid var(--xt-border);
-        border-radius: 12px; box-shadow: var(--xt-shadow); padding: 12px;
+        position: fixed; z-index: 2147483647; width: max-content; max-width: calc(100vw - 24px);
+        box-sizing: border-box; color: var(--xt-text); border: 1px solid transparent;
+        border-radius: 15px; padding: 6px; overflow: hidden;
+        background: linear-gradient(var(--xt-glass), var(--xt-glass)) padding-box,
+          linear-gradient(135deg, #38bdf8, #818cf8) border-box;
+        box-shadow: 0 0 16px rgba(56,189,248,.38), 0 0 24px rgba(129,140,248,.24), var(--xt-shadow);
+        -webkit-backdrop-filter: blur(16px) saturate(1.25); backdrop-filter: blur(16px) saturate(1.25);
+        display: flex; flex-direction: column;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px;
       }
-      .xt-bm-title { font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
-      .xt-bm-close { background: none; border: none; color: var(--xt-muted); cursor: pointer; font-size: 15px; }
-      .xt-bm-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 150px; overflow-y: auto; }
+      :root { --xt-glass: rgba(255,255,255,.92); }
+      @media (prefers-color-scheme: dark) { :root { --xt-glass: rgba(24,24,27,.92); } }
+      .xt-bm-popover.xt-bm-flip-up { flex-direction: column-reverse; }
+      .xt-bm-measuring { visibility: hidden; }
+      .xt-bm-row { display: flex; align-items: center; gap: 4px; min-height: 34px; white-space: nowrap; }
+      .xt-bm-popover button { font-family: inherit; }
+      .xt-bm-quick, .xt-bm-trigger, .xt-bm-close {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        box-sizing: border-box; min-height: 32px; border-radius: 10px; cursor: pointer;
+      }
+      .xt-bm-quick { padding: 0 10px; white-space: nowrap; }
+      .xt-bm-trigger {
+        padding: 0 9px; background: var(--xt-surface); color: var(--xt-text);
+        border: 1px solid var(--xt-border); font-size: 12px; font-weight: 600;
+      }
+      .xt-bm-trigger svg { display: block; flex: 0 0 14px; }
+      .xt-bm-close { width: 30px; padding: 0; background: transparent; border: 0; color: var(--xt-muted); font-size: 15px; }
+      .xt-bm-drawer-grid { display: grid; grid-template-rows: 0fr; min-height: 0; transition: grid-template-rows 180ms ease; }
+      .xt-bm-popover.xt-bm-expanded .xt-bm-drawer-grid { grid-template-rows: 1fr; }
+      .xt-bm-drawer { min-height: 0; overflow: hidden; opacity: 0; transition: opacity 140ms ease; }
+      .xt-bm-popover.xt-bm-expanded .xt-bm-drawer { opacity: 1; padding: 8px 4px 4px; }
+      .xt-bm-drawer-inner { max-height: var(--xt-bm-drawer-max, 220px); overflow-y: auto; }
+      .xt-bm-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; max-height: 140px; overflow-y: auto; }
       .xt-bm-cat-btn {
         background: var(--xt-surface); color: var(--xt-text); border: 1px solid var(--xt-border);
         border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
@@ -481,7 +506,12 @@
   }
 
   function closePopover() {
-    if (activePopover) { activePopover.remove(); activePopover = null; }
+    if (activePopover) {
+      clearTimeout(activePopover.openTimer);
+      clearTimeout(activePopover.closeTimer);
+      activePopover.remove();
+      activePopover = null;
+    }
   }
 
   async function openCategoryPopover(btn, rect) {
@@ -512,16 +542,19 @@
 
     const pop = document.createElement("div");
     pop.className = "xt-bm-popover";
-    pop.style.top = `${Math.min(window.innerHeight - 240, Math.max(12, rect.bottom + 8))}px`;
-    pop.style.left = `${Math.min(window.innerWidth - 275, Math.max(12, rect.left - 100))}px`;
     pop.innerHTML = `
-      <div class="xt-bm-title"><span>先選擇分類再儲存</span><button class="xt-bm-close" type="button">✕</button></div>
-      <div class="xt-bm-cats"></div>
-      <div class="xt-bm-new-row">
-        <input class="xt-bm-input" type="text" placeholder="新增分類..." />
-        <button class="xt-bm-primary" type="button">建立並存</button>
+      <div class="xt-bm-row">
+        <button class="xt-bm-primary xt-bm-quick" type="button">⚡ 快速儲存</button>
+        <button class="xt-bm-trigger" type="button" aria-expanded="false">${XTBookmarkCapsuleUtils.FOLDER_ICON_SVG}<span>選分類 ▾</span></button>
+        <button class="xt-bm-close" type="button" aria-label="關閉">✕</button>
       </div>
-      <button class="xt-bm-primary xt-bm-quick" type="button" style="width:100%;margin-top:8px;">⚡ 快速儲存（自動分類）</button>
+      <div class="xt-bm-drawer-grid"><div class="xt-bm-drawer"><div class="xt-bm-drawer-inner">
+        <div class="xt-bm-cats"></div>
+        <div class="xt-bm-new-row">
+          <input class="xt-bm-input" type="text" placeholder="新增分類..." />
+          <button class="xt-bm-primary xt-bm-create" type="button">建立並存</button>
+        </div>
+      </div></div></div>
     `;
 
     const catsWrap = pop.querySelector(".xt-bm-cats");
@@ -581,12 +614,67 @@
     });
 
     const input = pop.querySelector(".xt-bm-input");
-    pop.querySelector(".xt-bm-primary").onclick = () => { if (input.value.trim()) chooseAndSave(input.value.trim()); };
+    pop.querySelector(".xt-bm-create").onclick = () => { if (input.value.trim()) chooseAndSave(input.value.trim()); };
     const quickButton = pop.querySelector(".xt-bm-quick");
     if (quickButton) quickButton.onclick = () => chooseAndSave("");
     pop.querySelector(".xt-bm-close").onclick = closePopover;
+
+    let drawerOpen = false;
+    let focusLock = false;
+    const trigger = pop.querySelector(".xt-bm-trigger");
+    const drawer = pop.querySelector(".xt-bm-drawer-inner");
+    const setDrawer = (open) => {
+      drawerOpen = open;
+      pop.classList.toggle("xt-bm-expanded", open);
+      trigger.setAttribute("aria-expanded", String(open));
+    };
+    const scheduleDrawer = (open, delay) => {
+      clearTimeout(pop.openTimer);
+      clearTimeout(pop.closeTimer);
+      const timerKey = open ? "openTimer" : "closeTimer";
+      pop[timerKey] = setTimeout(() => {
+        if (open || !focusLock) setDrawer(open);
+      }, delay);
+    };
+    pop.addEventListener("pointerenter", () => scheduleDrawer(true, 140));
+    pop.addEventListener("pointerleave", () => {
+      if (!focusLock) scheduleDrawer(false, 280);
+    });
+    trigger.addEventListener("click", () => {
+      clearTimeout(pop.openTimer);
+      clearTimeout(pop.closeTimer);
+      setDrawer(!drawerOpen);
+    });
+    input.addEventListener("focus", () => { focusLock = true; });
+    input.addEventListener("blur", () => {
+      focusLock = false;
+      if (!pop.matches(":hover")) scheduleDrawer(false, 280);
+    });
+
+    pop.style.left = "0px";
+    pop.style.top = "0px";
+    pop.classList.add("xt-bm-measuring", "xt-bm-expanded");
     document.body.appendChild(pop);
     activePopover = pop;
+    const expandedRect = pop.getBoundingClientRect();
+    const collapsedHeight = pop.querySelector(".xt-bm-row").getBoundingClientRect().height + 14;
+    pop.classList.remove("xt-bm-expanded");
+    const placement = XTBookmarkCapsuleUtils.computeCapsulePlacement(
+      rect, window.innerWidth, window.innerHeight, expandedRect.width,
+      collapsedHeight, expandedRect.height, 12, 8
+    );
+    pop.classList.toggle("xt-bm-flip-up", placement.flipUp);
+    pop.style.left = `${placement.left}px`;
+    pop.style.maxHeight = `${placement.maxHeight}px`;
+    drawer.style.setProperty("--xt-bm-drawer-max", `${placement.drawerMaxHeight}px`);
+    if (placement.flipUp) {
+      pop.style.top = "auto";
+      pop.style.bottom = `${placement.bottom}px`;
+    } else {
+      pop.style.bottom = "auto";
+      pop.style.top = `${placement.top}px`;
+    }
+    pop.classList.remove("xt-bm-measuring");
     if (isX) logPlatform("Opened category picker for bookmark");
   }
 
@@ -1460,13 +1548,25 @@
         const fixture = document.createElement("div");
         fixture.innerHTML = '<article data-testid="tweet"><a href="/private_user/status/123?token=secret">private post text</a><button aria-label="Bookmark" data-testid="bookmark"></button><button aria-label="secret-token"></button></article>';
         const skeleton = JSON.stringify(XTSelectorHealer.buildPrivacyScrubbedDomSkeleton(fixture, "x"));
+        const threadsFixture = document.createElement("div");
+        threadsFixture.innerHTML = '<div data-pressable-container="true"><a href="/@private_user/post/123">post text</a><a href="/@private_user/post/123">duplicate post</a><button><svg aria-label="More"></svg></button></div>';
+        const threadsSkeleton = XTSelectorHealer.buildPrivacyScrubbedDomSkeleton(threadsFixture, "threads");
+        const threadsEntry = threadsSkeleton.entries.find(entry => entry.element.href);
+        const threadsVerify = XTSelectorHealer.verifySelectors(threadsFixture, "threads", {
+          postContainer: XTSelectorHealer.DEFAULT_SELECTORS.threads.postContainer
+        });
         let rejected = 0;
         for (const candidate of [{ evil: "x" }, { postContainer: "[" }, { saveButtonAriaRegex: "(a+)+" }]) {
           try { XTSelectorHealer.validateSelectorOverride("x", candidate, document); } catch { rejected++; }
         }
         const merged = XTSelectorHealer.mergeSelectors("x", { postContainer: "section" }, document);
         const reset = XTSelectorHealer.mergeSelectors("x", {}, document);
+        const uniqueEntries = new Set(threadsSkeleton.entries.map(entry => JSON.stringify(entry)));
+        const threadsOk = !!threadsEntry?.parents.some(parent => parent["data-pressable-container"] === "true") &&
+          threadsSkeleton.entries.some(entry => entry.element["aria-label"] === "More") &&
+          uniqueEntries.size === threadsSkeleton.entries.length && threadsVerify.passed && threadsVerify.postsFound === 1;
         sendResponse({ ok: !/private_user|private post text|secret|123/.test(skeleton) && rejected === 3 &&
+          threadsOk &&
           merged.postContainer === "section" && reset.postContainer === XTSelectorHealer.DEFAULT_SELECTORS.x.postContainer });
       } catch {
         sendResponse({ ok: false });
