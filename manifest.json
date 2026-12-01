@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X · Threads · IG 智慧書籤管家",
-  "version": "2.8.22",
+  "version": "2.8.23",
   "description": "跟隨系統深淺模式、無感無限捲動、IndexedDB 輕量縮圖、Google Drive 雙向同步與一鍵 AI 整理。",
   "permissions": [
     "storage",
@@ -57,6 +57,7 @@
         "bookmark_cleanup_utils.js",
         "repair_utils.js",
         "selector_healer.js",
+        "capsule_utils.js",
         "content.js"
       ],
       "run_at": "document_idle"
@@ -82,6 +83,7 @@
         "repair_utils.js",
         "instagram_normalize.js",
         "selector_healer.js",
+        "capsule_utils.js",
         "content.js"
       ],
       "run_at": "document_idle"
