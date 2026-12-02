@@ -889,13 +889,13 @@ chrome.runtime.onInstalled.addListener(async () => {
     settings: st.settings,
     logs: st.logs
   });
-  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.24 is ready.");
+  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.25 is ready.");
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
-      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.24" }); return; }
+      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.25" }); return; }
       if (msg.type === "HEAL_RUN") { sendResponse(await runHealing(msg.platform)); return; }
       if (msg.type === "HEAL_SKELETON") {
         const tab = await findHealingTab(msg.platform);
@@ -1678,7 +1678,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await appendLog("INFO", "DIAG", `Self-check complete: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL.`);
         sendResponse({
           ok: true,
-          summary: `Self-check v2.8.24 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
+          summary: `Self-check v2.8.25 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
         });
         return;
       }

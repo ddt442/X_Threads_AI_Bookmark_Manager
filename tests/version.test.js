@@ -7,7 +7,7 @@ const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8")
 const version = JSON.parse(read("manifest.json")).version;
 
 test("release version is consistent across the manifest, UI, diagnostics, and docs", () => {
-  assert.equal(version, "2.8.24");
+  assert.equal(version, "2.8.25");
   assert.match(read("dashboard.html"), new RegExp(`>v${version}</span>`));
   assert.match(read("popup.html"), new RegExp(`>v${version}</span>`));
 

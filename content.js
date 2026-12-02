@@ -38,6 +38,15 @@
   let activePopover = null;
   let activePopoverTrigger = null;
   let focusLockedPointerTarget = null;
+  let scrollDismissMode = "follow_post";
+  let scrollDismissRevision = 0;
+  let popoverRequest = 0;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.scrollDismissMode) return;
+    scrollDismissRevision++;
+    scrollDismissMode = changes.scrollDismissMode.newValue === "on_scroll" ? "on_scroll" : "follow_post";
+    activePopover?.updateScrollMode();
+  });
   let syncPanel = null;
   let syncRunning = false;
   let syncPaused = false;
@@ -508,6 +517,7 @@
   }
 
   function closePopover() {
+    popoverRequest++;
     focusLockedPointerTarget = null;
     if (activePopover) {
       const pop = activePopover;
@@ -515,14 +525,18 @@
       activePopoverTrigger = null;
       clearTimeout(pop.openTimer);
       clearTimeout(pop.closeTimer);
+      clearTimeout(pop.visibilityTimer);
+      pop.cleanupTracking?.();
       pop.remove();
     }
   }
 
   async function openCategoryPopover(btn, rect) {
     closePopover();
+    const request = popoverRequest;
     injectStyles();
     const container = isInstagram ? findInstagramPostContainer(btn) : findSinglePostContainer(btn);
+    const initialPostRect = container.getBoundingClientRect();
     const snapshot = parsePostSnapshot(container);
     if (isX && !snapshot) {
       const reason = extractXIdentity(container).error || "tweet metadata";
@@ -542,7 +556,15 @@
         }
       }
     }
-    const resp = await chrome.runtime.sendMessage({ type: "GET_STATE" });
+    const revision = scrollDismissRevision;
+    const [resp, stored] = await Promise.all([
+      chrome.runtime.sendMessage({ type: "GET_STATE" }),
+      chrome.storage.local.get("scrollDismissMode")
+    ]);
+    if (request !== popoverRequest) return;
+    if (revision === scrollDismissRevision) {
+      scrollDismissMode = stored.scrollDismissMode === "on_scroll" ? "on_scroll" : "follow_post";
+    }
     const categories = resp?.categories || ["技術工具", "靈感設計", "待讀清單"];
 
     const pop = document.createElement("div");
@@ -625,6 +647,7 @@
     pop.querySelector(".xt-bm-close").onclick = closePopover;
 
     let drawerOpen = false;
+    let postIntersecting = true;
     const hasFocusedControl = () => pop.contains(document.activeElement) &&
       document.activeElement.matches("input, select");
     const trigger = pop.querySelector(".xt-bm-trigger");
@@ -658,6 +681,12 @@
           !pop.matches(":hover")) {
         scheduleDrawer(false, 280);
       }
+      clearTimeout(pop.visibilityTimer);
+      pop.visibilityTimer = setTimeout(() => {
+        if (activePopover !== pop || scrollDismissMode !== "follow_post" || hasFocusedControl()) return;
+        if (!postIntersecting) closePopover();
+        else updatePosition();
+      }, 0);
     });
 
     pop.style.left = "0px";
@@ -669,21 +698,71 @@
     const expandedRect = pop.getBoundingClientRect();
     const collapsedHeight = pop.querySelector(".xt-bm-row").getBoundingClientRect().height + 14;
     pop.classList.remove("xt-bm-expanded");
-    const placement = XTBookmarkCapsuleUtils.computeCapsulePlacement(
-      rect, window.innerWidth, window.innerHeight, expandedRect.width,
-      collapsedHeight, expandedRect.height, 12, 8
-    );
-    pop.classList.toggle("xt-bm-flip-up", placement.flipUp);
-    pop.style.left = `${placement.left}px`;
-    pop.style.maxHeight = `${placement.maxHeight}px`;
-    drawer.style.setProperty("--xt-bm-drawer-max", `${placement.drawerMaxHeight}px`);
-    if (placement.flipUp) {
-      pop.style.top = "auto";
-      pop.style.bottom = `${placement.bottom}px`;
-    } else {
-      pop.style.bottom = "auto";
-      pop.style.top = `${placement.top}px`;
-    }
+    const place = (anchor) => {
+      const placement = XTBookmarkCapsuleUtils.computeCapsulePlacement(
+        anchor, window.innerWidth, window.innerHeight, expandedRect.width,
+        collapsedHeight, expandedRect.height, 12, 8
+      );
+      pop.classList.toggle("xt-bm-flip-up", placement.flipUp);
+      pop.style.left = `${placement.left}px`;
+      pop.style.maxHeight = `${placement.maxHeight}px`;
+      drawer.style.setProperty("--xt-bm-drawer-max", `${placement.drawerMaxHeight}px`);
+      pop.style.top = placement.flipUp ? "auto" : `${placement.top}px`;
+      pop.style.bottom = placement.flipUp ? `${placement.bottom}px` : "auto";
+    };
+    const updatePosition = () => {
+      if (activePopover !== pop) return;
+      const postRect = container.getBoundingClientRect();
+      const style = getComputedStyle(container);
+      if (!container.isConnected || style.display === "none" || style.visibility === "hidden" ||
+          postRect.bottom <= 0 || postRect.top >= window.innerHeight ||
+          postRect.right <= 0 || postRect.left >= window.innerWidth) {
+        if (!hasFocusedControl()) closePopover();
+        return;
+      }
+      const anchor = btn.isConnected ? btn.getBoundingClientRect() : {
+        left: rect.left + postRect.left - initialPostRect.left,
+        width: rect.width,
+        top: rect.top + postRect.top - initialPostRect.top,
+        bottom: rect.bottom + postRect.top - initialPostRect.top
+      };
+      place(anchor);
+    };
+    const onScroll = (event) => {
+      if (event.target instanceof Node && pop.contains(event.target)) return;
+      if (scrollDismissMode === "on_scroll") {
+        if (!hasFocusedControl()) closePopover();
+      } else {
+        updatePosition();
+      }
+    };
+    const onResize = () => {
+      if (scrollDismissMode === "follow_post") updatePosition();
+    };
+    const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+      if (activePopover !== pop) return;
+      for (const entry of entries) {
+        if (entry.target !== container) continue;
+        postIntersecting = entry.isIntersecting;
+        if (!postIntersecting && scrollDismissMode === "follow_post" && !hasFocusedControl()) closePopover();
+      }
+    }) : null;
+    pop.updateScrollMode = () => {
+      if (scrollDismissMode !== "follow_post") return;
+      if (!postIntersecting && !hasFocusedControl()) closePopover();
+      else updatePosition();
+    };
+    pop.cleanupTracking = () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("wheel", onScroll, true);
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("wheel", onScroll, true);
+    window.addEventListener("resize", onResize);
+    observer?.observe(container);
+    place(btn.isConnected ? btn.getBoundingClientRect() : rect);
     pop.classList.remove("xt-bm-measuring");
     if (isX) logPlatform("Opened category picker for bookmark");
   }
@@ -726,7 +805,11 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (evtName === "click") openCategoryPopover(btn, btn.getBoundingClientRect());
+      if (evtName === "click") {
+        openCategoryPopover(btn, btn.getBoundingClientRect()).catch(() => {
+          console.error("[BOOKMARK] Could not open category picker.");
+        });
+      }
     }, true);
   });
 
