@@ -36,6 +36,32 @@ function driveClientId(value) {
   return value?.trim() || DEFAULT_GDRIVE_CLIENT_ID;
 }
 
+async function setupScrollDismissSettings() {
+  const select = document.getElementById("cfg-scroll-dismiss-mode");
+  const stored = await chrome.storage.local.get("scrollDismissMode");
+  let savedMode = stored.scrollDismissMode === "on_scroll" ? "on_scroll" : "follow_post";
+  select.value = savedMode;
+  select.addEventListener("change", async () => {
+    const mode = select.value;
+    select.disabled = true;
+    try {
+      await chrome.storage.local.set({ scrollDismissMode: mode });
+      savedMode = mode;
+    } catch (error) {
+      alert("捲動收合方式儲存失敗，請重新選擇。");
+      select.value = savedMode;
+    } finally {
+      select.disabled = false;
+    }
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.scrollDismissMode) {
+      savedMode = changes.scrollDismissMode.newValue === "on_scroll" ? "on_scroll" : "follow_post";
+      select.value = savedMode;
+    }
+  });
+}
+
 function setupDriveSettings() {
   const clientInput = document.getElementById("cfg-gdrive-client-id");
   const saveDriveClientId = async (value) => {
@@ -1181,6 +1207,7 @@ window.addEventListener("beforeunload", revokeAllObjectUrls);
 document.addEventListener("DOMContentLoaded", async () => {
   setupReadMoreModal();
   try { await cleanRepairText(); } catch { showToast("無法清理書籤文字，請查看日誌。"); }
+  await setupScrollDismissSettings();
   const savedSort = await chrome.storage.local.get(SORT_STORAGE_KEY);
   sortMode = SORT_MODES.has(savedSort[SORT_STORAGE_KEY]) ? savedSort[SORT_STORAGE_KEY] : "newest";
   document.getElementById("sort-mode").value = sortMode;
