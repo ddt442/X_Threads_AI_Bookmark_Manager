@@ -3,7 +3,7 @@
 <p>
   <img alt="Vibe Coding" src="https://img.shields.io/badge/Built%20with-Vibe%20Coding-8b5cf6?style=flat-square" />
   <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-38bdf8?style=flat-square" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.25-0284c7?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-2.8.26-0284c7?style=flat-square" />
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" />
 </p>
 
@@ -19,15 +19,15 @@
 
 ## ✨ 關於本專案：Vibe Coding 實戰成果
 
-這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.25**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
+這個擴充功能是全程透過 **Vibe Coding（與 AI 深度協作設計、除錯、視覺原型對齊與迭代）** 打造並成功上架 Chrome Web Store 的開源作品。從最初解決自己跨平台書籤散落各處的痛點出發，透過「需求對話 → 互動介面原型對齊 → 實機除錯與自動化健檢」的循環一路演進到 **v2.8.26**。如果你也對 Vibe Coding 或瀏覽器擴充功能開發有興趣，歡迎 Fork、開 Issue 或一起交流！
 
 ## 核心特色
 
 * **三平台零風控收錄與舊書籤補抓**：
 
-  * **X**：支援 `/i/history` 與 `/i/bookmarks` 補抓，脫離脆弱的 `data-testid` 改採結構化解析，並內建連續已存／連續 3 次空捲自動煞車。
+  * **X**：支援 `/i/history` 與 `/i/bookmarks` 補抓，脫離脆弱的 `data-testid` 改採結構化解析，並內建連續已存／連續 3 次空捲自動煞車；詳情頁 `/status/<id>` 在永久連結延遲出現時會安全補回主貼文身分，並保留回覆／引用邊界與診斷警告。
 
-  * **Threads**：支援 `/saved` 補抓與多段串文拼接，自動清除 `回覆<author>......` 雜訊並解析讚數／瀏覽數熱度。
+  * **Threads**：支援 `/saved` 與 `/saved/folder/<id>` 補抓、多資料夾一次掃描、多段串文拼接；可預設直接繼承 Threads 原生資料夾名稱為分類並跳過 AI／關鍵字重分類，自動清除 `回覆<author>......` 雜訊並解析讚數／瀏覽數熱度。
 
   * **Instagram**：採用 MAIN world 被動攔截珍藏 API（零額外請求）＋珍藏頁記憶體緩衝（免 F5）＋ `/reels/` 網址正規化。
 
@@ -47,7 +47,7 @@
 
 * **兩段式異常修復與安全佇列**：內建 **「🔧 修復異常 / 異常檢視」**，Stage 1 快速解析失敗時自動升級 Stage 2 背景分頁實時重抓（無封面的影片會 seek `0.5s` 擷取畫面），支援依原因篩選並每 20 則自動冷卻 45 秒防風控。
 
-* **頁面內浮動霧面玻璃分類膠囊（X / Threads）**：點原站書籤按鈕後，以緊湊單列膠囊提供 **「⚡ 快速儲存」** 自動分類；游標移入或點 **「選分類 ▾」** 展開分類抽屜，也可直接新增分類並建立儲存。點擊膠囊外、按 `Escape` 或 **「✕」** 可關閉；輸入框或選單有焦點時不會因外部點擊意外關閉。膠囊會依書籤按鈕位置自動向上翻轉並限制在視窗內，不推動頁面捲動。
+* **頁面內浮動霧面玻璃分類膠囊（X / Threads）**：點原站書籤按鈕後，以緊湊單列膠囊提供 **「⚡ 快速儲存」** 自動分類；游標移入或點 **「選分類 ▾」** 展開分類抽屜，也可直接新增分類並建立儲存。Threads 選分類後會以最佳努力方式同步至同名原生資料夾，若原站未顯示選擇器則靜默略過且不影響收藏。點擊膠囊外、按 `Escape` 或 **「✕」** 可關閉；輸入框或選單有焦點時不會因外部點擊意外關閉。膠囊會依書籤按鈕位置自動向上翻轉並限制在視窗內，不推動頁面捲動。
 
 * **AI 選擇器自癒（Self-Healing）**：當 X / Threads / IG 前端改版導致擷取異常時，可透過 **「🩹 AI 自癒」** 進行去隱私 DOM 骨架採樣、AI 產出 JSON 選擇器並經沙盒驗證後熱套用（免重載插件，隨時可還原預設）。Threads 也支援以 `[data-pressable-container="true"]` 辨識貼文容器。
 
@@ -126,6 +126,8 @@ X_Threads_AI_Bookmark_Manager/
 | 網站主機權限 | 僅存取 X、Threads、Instagram 與對應圖片 CDN，以及使用者選擇的 Gemini / DeepSeek / Google API | 
 
 ## 近期更新亮點
+
+* **v2.8.26**：Threads 補抓支援 `/saved/folder/<id>`、側邊欄資料夾辨識與全部資料夾掃描，並可預設繼承原生資料夾分類；日常選分類後會嘗試同步 Threads 原生資料夾。同步加固 X `/status/<id>` 詳情頁的延遲永久連結 fallback 與 `[WARN] [X]` 診斷。
 
 * **v2.8.25**：設定中的頁面內分類膠囊可選擇預設「跟隨原貼文、滾出畫面才消失」，或「一捲動就自動收合」；設定立即儲存在本機。輸入框或選單有焦點時不會因捲動誤關，仍可使用 `Escape` 或 **「✕」** 關閉。
 

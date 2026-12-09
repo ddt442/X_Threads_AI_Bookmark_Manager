@@ -889,13 +889,13 @@ chrome.runtime.onInstalled.addListener(async () => {
     settings: st.settings,
     logs: st.logs
   });
-  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.25 is ready.");
+  await appendLog("INFO", "INIT", "X, Threads, and Instagram Bookmark Manager v2.8.26 is ready.");
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
-      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.25" }); return; }
+      if (msg.type === "PING") { sendResponse({ ok: true, version: "2.8.26" }); return; }
       if (msg.type === "HEAL_RUN") { sendResponse(await runHealing(msg.platform)); return; }
       if (msg.type === "HEAL_SKELETON") {
         const tab = await findHealingTab(msg.platform);
@@ -1678,7 +1678,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await appendLog("INFO", "DIAG", `Self-check complete: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL.`);
         sendResponse({
           ok: true,
-          summary: `Self-check v2.8.25 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
+          summary: `Self-check v2.8.26 | Bookmarks:${st.bookmarks.length} | IG:${igUsername || "not configured"} | Storage:${storageOk ? "OK" : "ERR"} | IndexedDB:${thumbCount >= 0 ? thumbCount : "ERR"} | X:${platformCounts.x} Threads:${platformCounts.threads} IG:${platformCounts.instagram} | Result:${passCount} PASS / ${warnCount} WARN / ${failCount} FAIL`
         });
         return;
       }
@@ -1696,7 +1696,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         const assignments = {};
         const needAI = [];
+        let inheritedCount = 0;
         for (const it of items) {
+          if (it.platform === "threads") {
+            const inherited = String(it.inheritedCategory || "").replace(/\s+/g, " ").trim().slice(0, 80);
+            if (inherited) {
+              assignments[it.id] = inherited;
+              inheritedCount++;
+              continue;
+            }
+          }
           const hit = matchKeywordRule(it, st.settings.keywordRules);
           if (hit) assignments[it.id] = hit;
           else needAI.push(it);
@@ -1725,7 +1734,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             map.set(key, { ...existing, category: chosenCat, updatedAt: nowIso });
             savedCount++;
           } else if (!existing) {
-            const rec = { ...it, category: chosenCat, savedAt: nowIso, updatedAt: nowIso };
+            const { inheritedCategory, ...itemRest } = it;
+            const rec = { ...itemRest, category: chosenCat, savedAt: nowIso, updatedAt: nowIso };
             map.set(key, rec);
             savedCount++;
             if (st.settings.cacheThumbnails && Array.isArray(rec.media) && rec.media[0]) {
@@ -1734,8 +1744,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
         await chrome.storage.local.set({ categories: nextCategories, bookmarks: [...map.values()] });
-        await appendLog("INFO", "AI", `Classification complete: ${savedCount} saved (${items.length - needAI.length} rule matches, ${needAI.length} AI assignments).`);
-        sendResponse({ ok: true, savedCount, ruleCount: items.length - needAI.length, aiCount: needAI.length });
+        await appendLog("INFO", "AI",
+          `[THREADS] ${inheritedCount} inherited; [AI] ${needAI.length} classified, ${items.length - needAI.length - inheritedCount} rule matches; [SYNC] ${savedCount} saved.`);
+        sendResponse({
+          ok: true,
+          savedCount,
+          inheritedCount,
+          ruleCount: items.length - needAI.length - inheritedCount,
+          aiCount: needAI.length
+        });
         return;
       }
 

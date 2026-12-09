@@ -1292,7 +1292,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   };
   document.getElementById("btn-go-saved").onclick = () => {
     closeBackfillMenu();
-    chrome.runtime.sendMessage({ type: "OPEN_BACKFILL_TAB", platform: "threads" });
+    chrome.runtime.sendMessage({ type: "OPEN_BACKFILL_TAB", platform: "threads" }).then((res) => {
+      if (res?.ok) showToast("已開啟 Threads 收藏頁；可選擇掃描全部原生資料夾");
+    });
   };
   document.getElementById("btn-go-ig-bm").onclick = () => {
     closeBackfillMenu();

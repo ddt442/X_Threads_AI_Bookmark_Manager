@@ -208,8 +208,11 @@
   function extractXIdentity(container) {
     const identity = XTBackfillUtils.extractXPostIdentity(container, "", activeSelectors().permalinkSelector);
     const detail = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/i);
-    if (!detail || !container || identity.postId && !identity.error) return identity;
-    const articles = [...(document.querySelectorAll?.(activeSelectors().postContainer) || [])];
+    if (!detail || !container || (identity.postId && !identity.error) || identity.postId && identity.postId !== detail[2]) {
+      return identity;
+    }
+    const articles = [...document.querySelectorAll(activeSelectors().postContainer)]
+      .filter((article) => !article.parentElement?.closest("article"));
     const authorOf = (article) => {
       for (const link of article.querySelectorAll('a[href^="/"]')) {
         const handle = link.getAttribute("href")?.match(/^\/([A-Za-z0-9_]{1,15})\/?$/);
@@ -218,14 +221,19 @@
       return "";
     };
     const author = authorOf(container);
-    const matching = articles.filter(article => {
-      const postId = XTBackfillUtils.extractXPostIdentity(article, "", activeSelectors().permalinkSelector).postId;
-      return authorOf(article) === detail[1].toLowerCase() && (!postId || postId === detail[2]);
+    const unresolvedMainCandidates = articles.filter((article) => {
+      const candidate = XTBackfillUtils.extractXPostIdentity(article, "", activeSelectors().permalinkSelector);
+      const candidateAuthor = authorOf(article);
+      return (!candidate.postId || candidate.postId === detail[2]) &&
+        (candidateAuthor === detail[1].toLowerCase() || !candidateAuthor);
     });
     const isMain = articles.includes(container) &&
-      (matching.length === 1 && matching[0] === container ||
-       articles.length === 1 && (!author || author === detail[1].toLowerCase()));
-    return isMain ? XTBackfillUtils.extractXPostIdentity(container, location.href, activeSelectors().permalinkSelector) : identity;
+      (!author || author === detail[1].toLowerCase()) &&
+      (unresolvedMainCandidates.length === 1 && unresolvedMainCandidates[0] === container ||
+       articles.length === 1 && unresolvedMainCandidates.includes(container));
+    return XTBackfillUtils.resolveXDetailIdentity(
+      container, location.href, isMain, activeSelectors().permalinkSelector
+    );
   }
 
   function seekVideoFrame(video) {
@@ -507,6 +515,46 @@
     return XTBackfillUtils.isUnsaveButton(el, targetPlatform);
   }
 
+  function findThreadsNativeFolderOption(category) {
+    const wanted = String(category || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+    if (!wanted) return null;
+    const candidates = [...document.querySelectorAll(
+      'button, [role="button"], [role="menuitem"], [role="option"], [role="menu"] a, [role="dialog"] a'
+    )];
+    for (const candidate of candidates) {
+      if (!candidate.isConnected || candidate.disabled || candidate.getAttribute("aria-disabled") === "true" ||
+          candidate.getAttribute("aria-checked") === "true") continue;
+      const label = [
+        candidate.getAttribute("aria-label"),
+        candidate.getAttribute("title"),
+        candidate.innerText,
+        candidate.textContent
+      ].filter(Boolean).map((text) => String(text).replace(/\s+/g, " ").trim().toLocaleLowerCase());
+      if (label.some((text) => text === wanted)) return candidate;
+    }
+    return null;
+  }
+
+  function watchAndSyncThreadsNativeFolder(category) {
+    if (!isThreads || !category) return;
+    const clickMatch = () => {
+      const option = findThreadsNativeFolderOption(category);
+      if (!option) return false;
+      option.click();
+      return true;
+    };
+    if (clickMatch()) return;
+    const observer = new MutationObserver(() => {
+      if (clickMatch()) finish();
+    });
+    const timer = setTimeout(finish, 2200);
+    function finish() {
+      clearTimeout(timer);
+      observer.disconnect();
+    }
+    observer.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true });
+  }
+
   function syncNativeUnsave(target) {
     const container = findSinglePostContainer(target);
     const urlValue = isX ? extractXIdentity(container).url
@@ -536,11 +584,22 @@
     const request = popoverRequest;
     injectStyles();
     const container = isInstagram ? findInstagramPostContainer(btn) : findSinglePostContainer(btn);
+    if (!container) {
+      if (isX) logPlatform("Bookmark click skipped: no safe post container was found.", "WARN");
+      return;
+    }
     const initialPostRect = container.getBoundingClientRect();
     const snapshot = parsePostSnapshot(container);
     if (isX && !snapshot) {
       const reason = extractXIdentity(container).error || "tweet metadata";
-      logPlatform(`Extract failed: ${reason}`, "ERROR");
+      logPlatform(`Bookmark click skipped: ${reason} unavailable in the active post container.`, "WARN");
+    } else if (isX && (!snapshot.author || !snapshot.url || (!snapshot.text && !snapshot.media?.length && !snapshot.hasVideo))) {
+      const missing = [
+        !snapshot.author && "author",
+        !snapshot.url && "permalink",
+        !snapshot.text && !snapshot.media?.length && !snapshot.hasVideo && "content"
+      ].filter(Boolean);
+      logPlatform(`Bookmark snapshot incomplete: ${missing.join(", ")} unavailable.`, "WARN");
     }
     if (isInstagram) {
       if (!snapshot) {
@@ -629,6 +688,7 @@
       }
       bypassSet.add(nativeButton);
       nativeButton.click();
+      if (isThreads && catName) watchAndSyncThreadsNativeFolder(catName);
     };
 
     categories.forEach((c) => {
@@ -1105,6 +1165,24 @@
     injectStyles();
     const st = await chrome.runtime.sendMessage({ type: "GET_STATE" });
     const cfg = st?.settings || {};
+    const threadsFolders = isThreads
+      ? XTBackfillUtils.detectThreadsSavedFolders(document, location.href)
+      : [];
+    const currentThreadsFolder = isThreads
+      ? XTBackfillUtils.getThreadsFolderForUrl(document, location.href)
+      : null;
+    const threadsFolderControls = isThreads && threadsFolders.length ? `
+      <div class="xt-sync-row"><span>掃描範圍</span>
+        <select class="xt-bm-input" id="xt-sync-scope" style="max-width:150px;">
+          <option value="current">目前頁面</option>
+          <option value="all">全部 ${threadsFolders.length} 個資料夾</option>
+        </select>
+      </div>
+      <label class="xt-sync-row" title="使用 Threads 原生資料夾名稱，並跳過 AI 與關鍵字分類">
+        <span>繼承 Threads 資料夾分類</span>
+        <input id="xt-sync-inherit-folder" type="checkbox" checked />
+      </label>
+    ` : "";
 
     const panel = document.createElement("div");
     panel.className = "xt-sync-panel";
@@ -1122,6 +1200,7 @@
         <summary style="cursor:pointer;">進階選項（預設上限 100 則）</summary>
         <div class="xt-sync-row"><span>掃描上限</span><input class="xt-bm-input" id="xt-sync-max" type="number" min="10" max="500" style="max-width:80px;" /></div>
         <div class="xt-sync-row"><span>遇連續 10 則重複自動停</span><input id="xt-sync-autostop" type="checkbox" /></div>
+        ${threadsFolderControls}
       </details>
       <div style="display:flex;flex-direction:column;gap:6px;">
         <button class="xt-bm-primary" id="xt-sync-start">開始一鍵補抓並分類</button>
@@ -1164,6 +1243,15 @@
       try {
       const maxScan = Math.max(1, parseInt(panel.querySelector("#xt-sync-max").value, 10) || 100);
       const autoStop = panel.querySelector("#xt-sync-autostop").checked;
+      const scanAllFolders = isThreads &&
+        panel.querySelector("#xt-sync-scope")?.value === "all";
+      const inheritFolderCategory = isThreads &&
+        panel.querySelector("#xt-sync-inherit-folder")?.checked === true;
+      const scanTargets = scanAllFolders ? threadsFolders : [{
+        path: new URL(location.href).pathname.replace(/\/$/, ""),
+        name: currentThreadsFolder?.name || "",
+        url: location.href
+      }];
       await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", settings: { maxScan, autoStopDupes: autoStop } });
 
       const curState = await chrome.runtime.sendMessage({ type: "GET_STATE" });
@@ -1175,14 +1263,45 @@
 
       const capturedMap = new Map();
       let consecDupes = 0;
-      let stagnant = 0;
-      let lastHeight = 0;
-      const emptyScanBrake = XTBackfillUtils.createEmptyScanBrake();
-      let afterScroll = false;
       let dupeStop = false;
-      pushLog(`Scanning ${isX ? "X" : "Threads"} bookmarks (limit: ${maxScan})...`, "INFO", "SCAN");
+      let warnedSkippedXSnapshot = false;
+      let warnedIncompleteXSnapshot = false;
+      pushLog(`[${isX ? "X" : "THREADS"}] Scanning ${scanAllFolders ? `${scanTargets.length} folders` : "current view"} (limit: ${maxScan})...`, "INFO");
 
-      while (!syncPaused && isSavedPage() && backfillActive && capturedMap.size < maxScan && stagnant < 4) {
+      for (const target of scanTargets) {
+        if (syncPaused || !backfillActive || capturedMap.size >= maxScan || dupeStop) break;
+        const targetPath = XTBackfillUtils.extractThreadsFolderPath(target.url || "", location.href) ||
+          new URL(location.href).pathname.replace(/\/$/, "");
+        if (isThreads && scanAllFolders && new URL(location.href).pathname.replace(/\/$/, "") !== targetPath) {
+          const nextLink = [...document.querySelectorAll("a[href]")].find((link) =>
+            XTBackfillUtils.extractThreadsFolderPath(link.getAttribute("href") || "", location.href) === targetPath);
+          if (!nextLink) {
+            pushLog(`[THREADS] Folder "${target.name || targetPath}" is no longer available; skipped.`, "WARN");
+            continue;
+          }
+          nextLink.click();
+          let waited = 0;
+          while (waited < 5000 && new URL(location.href).pathname.replace(/\/$/, "") !== targetPath) {
+            await sleep(250);
+            waited += 250;
+          }
+          if (new URL(location.href).pathname.replace(/\/$/, "") !== targetPath) {
+            pushLog(`[THREADS] Folder navigation timed out for "${target.name || targetPath}"; skipped.`, "WARN");
+            continue;
+          }
+          await sleep(900);
+        }
+        const activeFolder = isThreads && inheritFolderCategory
+          ? target.name || XTBackfillUtils.getThreadsFolderForUrl(document, location.href)?.name || ""
+          : "";
+        if (inheritFolderCategory && targetPath.includes("/saved/folder/") && !activeFolder) {
+          pushLog(`[THREADS] Folder name unavailable for "${targetPath}"; AI classification will be used.`, "WARN");
+        }
+        let stagnant = 0;
+        let lastHeight = 0;
+        const emptyScanBrake = XTBackfillUtils.createEmptyScanBrake();
+        let afterScroll = false;
+        while (!syncPaused && isSavedPage() && backfillActive && capturedMap.size < maxScan && stagnant < 4) {
         const nodes = isX ? document.querySelectorAll(activeSelectors().postContainer) : document.querySelectorAll(activeSelectors().permalinkSelector);
         let foundNewInPass = false;
         let parsedInPass = 0;
@@ -1192,8 +1311,25 @@
           const container = isX ? node : findSinglePostContainer(node);
           const snap = parsePostSnapshot(container);
           if (!snap?.postId) {
-            if (isX) sampleReason = extractXIdentity(container).error || "post ID";
+            if (isX) {
+              sampleReason = extractXIdentity(container).error || "post ID";
+              if (!warnedSkippedXSnapshot) {
+                warnedSkippedXSnapshot = true;
+                pushLog(`Snapshot extraction skipped: ${sampleReason}.`, "WARN");
+              }
+            }
             continue;
+          }
+          if (activeFolder) snap.inheritedCategory = activeFolder;
+          if (isX && !warnedIncompleteXSnapshot &&
+              (!snap.author || !snap.url || (!snap.text && !snap.media?.length && !snap.hasVideo))) {
+            warnedIncompleteXSnapshot = true;
+            const missing = [
+              !snap.author && "author",
+              !snap.url && "permalink",
+              !snap.text && !snap.media?.length && !snap.hasVideo && "content"
+            ].filter(Boolean);
+            pushLog(`Snapshot extraction incomplete: ${missing.join(", ")} unavailable.`, "WARN");
           }
           parsedInPass++;
 
@@ -1226,6 +1362,8 @@
         if (parsedInPass && !foundNewInPass && h === lastHeight) stagnant++;
         else stagnant = 0;
         lastHeight = h;
+        }
+        consecDupes = 0;
       }
 
       const items = [...capturedMap.values()];
@@ -1238,6 +1376,7 @@
       let savedTotal = 0;
       let ruleTotal = 0;
       let aiTotal = 0;
+      let inheritedTotal = 0;
       for (let i = 0; i < items.length; i += batchSize) {
         const chunk = items.slice(i, i + batchSize);
         const res = await chrome.runtime.sendMessage({ type: "AI_CLASSIFY_BATCH", items: chunk });
@@ -1245,14 +1384,15 @@
         savedTotal += res.savedCount ?? chunk.length;
         ruleTotal += res.ruleCount ?? 0;
         aiTotal += res.aiCount ?? 0;
+        inheritedTotal += res.inheritedCount ?? 0;
         processed += chunk.length;
         panel.querySelector("#xt-sync-s2-bar").style.width = `${Math.round((processed / items.length) * 100)}%`;
         panel.querySelector("#xt-sync-s2-label").textContent = `2. AI 分類歸檔：${processed} / ${items.length}`;
         pushLog(`Classification progress: ${processed}/${items.length} posts.`, "INFO", "AI");
       }
       if (processed === items.length) {
-        pushLog(`Saved ${savedTotal} bookmarks (${ruleTotal} rule, ${aiTotal} AI)`, "INFO", "SYNC");
-        pushLog("Backfill and classification complete.", "INFO", "SYNC");
+        pushLog(`[SYNC] Saved ${savedTotal} bookmarks (${inheritedTotal} inherited, ${ruleTotal} rule, ${aiTotal} AI).`, "INFO");
+        pushLog("[SYNC] Threads backfill complete.", "INFO");
       }
       } catch {
         pushLog("Backfill stopped after an unexpected page error.", "ERROR");

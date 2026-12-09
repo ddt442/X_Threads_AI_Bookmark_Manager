@@ -175,15 +175,15 @@
 <body>
   <div class="sticky-head" id="sticky-head">
   <div class="topbar">
-    <h2>X · Threads · IG 智慧書籤管家 <span style="font-size:12px;color:var(--muted);">v2.8.25</span></h2>
+    <h2>X · Threads · IG 智慧書籤管家 <span style="font-size:12px;color:var(--muted);">v2.8.26</span></h2>
     <input id="filter-search" type="text" placeholder="搜尋書籤、作者、關鍵字..." style="width:210px;" />
     <button class="cleanup-toggle" id="btn-cleanup-toggle" type="button" aria-expanded="false" data-tip-title="過期清理" data-tip-desc="檢視超過門檻（6 個月～2 年）的陳舊書籤並批次清理。" data-tip-hint="點擊開啟清理檢視">🧹 過期清理 (0)</button>
     <button id="btn-dedup" type="button" data-tip-title="一鍵去重" data-tip-desc="掃描重複書籤（相同網址，或相同作者與前 50 字），保留最新且資料最完整者。" data-tip-hint="點擊立即清理">🧬 去重</button>
     <div class="backfill-menu">
-      <button class="primary" id="btn-backfill-menu" type="button" aria-expanded="false" aria-haspopup="true" data-tip-title="補抓書籤" data-tip-desc="從 X / Threads / IG 的收藏頁補抓既有書籤。" data-tip-hint="點擊選擇平台">📥 補抓書籤 ▾</button>
+      <button class="primary" id="btn-backfill-menu" type="button" aria-expanded="false" aria-haspopup="true" data-tip-title="補抓書籤" data-tip-desc="從 X / Threads / IG 收藏頁補抓；Threads 可掃描原生資料夾並繼承分類。" data-tip-hint="點擊選擇平台">📥 補抓書籤 ▾</button>
       <div class="backfill-menu-list" id="backfill-menu-list" hidden>
         <button id="btn-go-x-bm" type="button">補抓 X 書籤</button>
-        <button id="btn-go-saved" type="button">補抓 Threads 書籤</button>
+        <button id="btn-go-saved" type="button">補抓 Threads 書籤（含資料夾）</button>
         <button id="btn-go-ig-bm" type="button">補抓 IG 書籤</button>
       </div>
     </div>
