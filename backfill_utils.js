@@ -36,12 +36,54 @@
         platformForHost(url.hostname) !== platform) return false;
     const pathname = url.pathname;
     if (platform === "x") return /^\/i\/(?:history|bookmarks)\/?$/.test(pathname);
-    if (platform === "threads") return /^\/saved(?:\/|$)/.test(pathname);
+    if (platform === "threads") {
+      return pathname === "/saved" || pathname === "/saved/" ||
+        /^\/saved\/folder\/[^/]+\/?$/.test(pathname);
+    }
     if (platform === "instagram") {
       const username = pathname.split("/")[1];
       return isInstagramUsername(username) && /^\/[^/]+\/saved(?:\/|$)/.test(pathname);
     }
     return false;
+  }
+
+  function normalizeThreadsFolderName(value) {
+    return String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+
+  function extractThreadsFolderPath(value, baseUrl = "https://www.threads.com/saved") {
+    try {
+      const url = new URL(value, baseUrl);
+      if (platformForHost(url.hostname) !== "threads" ||
+          !/^\/saved\/folder\/[^/]+\/?$/.test(url.pathname)) return "";
+      return url.pathname.replace(/\/$/, "");
+    } catch {
+      return "";
+    }
+  }
+
+  function detectThreadsSavedFolders(root, currentUrl = "https://www.threads.com/saved") {
+    const links = root?.querySelectorAll?.('nav a[href], aside a[href], [role="navigation"] a[href], a[href]') || [];
+    const folders = new Map();
+    for (const link of links) {
+      const rawHref = link.getAttribute?.("href") || link.href || "";
+      const path = extractThreadsFolderPath(rawHref, currentUrl);
+      if (!path) continue;
+      const aria = link.getAttribute?.("aria-label") || link.getAttribute?.("title") || "";
+      const rawName = link.innerText || link.textContent || aria;
+      const name = normalizeThreadsFolderName(rawName);
+      if (!name || /^(?:已儲存|Saved|All)$/i.test(name)) continue;
+      const url = new URL(path, currentUrl);
+      folders.set(path, { id: path.split("/").pop(), name, path, url: url.href });
+    }
+    return [...folders.values()];
+  }
+
+  function getThreadsFolderForUrl(root, currentUrl = "https://www.threads.com/saved") {
+    const path = extractThreadsFolderPath(currentUrl);
+    if (!path) return null;
+    return detectThreadsSavedFolders(root, currentUrl).find((folder) => folder.path === path) ||
+      { id: path.split("/").pop(), path, name: "", url: currentUrl };
   }
 
   function canonicalSavedUrl(platform, username = "", hostname = "") {
@@ -93,6 +135,21 @@
     }
     if (!post.author) return { ...post, error: "author" };
     return post;
+  }
+
+  function resolveXDetailIdentity(article, detailUrl = "", fallbackAllowed = false, permalinkSelector = 'a[href*="/status/"]') {
+    const identity = extractXPostIdentity(article, "", permalinkSelector);
+    let detail;
+    try {
+      detail = new URL(detailUrl);
+    } catch {
+      return identity;
+    }
+    if (platformForHost(detail.hostname) !== "x") return identity;
+    const match = detail.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/);
+    if (!match || identity.postId && identity.postId !== match[2]) return identity;
+    if (!fallbackAllowed && identity.error) return identity;
+    return extractXPostIdentity(article, detail.href, permalinkSelector);
   }
 
   function createEmptyScanBrake() {
@@ -193,9 +250,18 @@
     };
     const link = { href: "https://x.com/artist/status/123?ref=bookmark", closest: () => article };
     const identity = extractXPostIdentity(article);
+    const laggingArticle = buildDiagnosticTree({
+      tag: "article",
+      children: [{ tag: "a", attrs: { href: "/detail_user" }, text: "Detail User" }]
+    });
+    const detailIdentity = resolveXDetailIdentity(
+      laggingArticle, "https://x.com/detail_user/status/456", true
+    );
     const brake = createEmptyScanBrake();
     return identity.postId === "123" && identity.author === "@artist" &&
       identity.url === "https://x.com/artist/status/123" && checkXPlainArticleExtraction() &&
+      detailIdentity.postId === "456" && detailIdentity.author === "@detail_user" &&
+      !detailIdentity.error &&
       isSavedPath("x", "https://x.com/i/history") && !isSavedPath("x", "https://x.com/home") &&
       !brake.record(0, false) && !brake.record(0, true) && !brake.record(0, true) &&
       brake.record(0, true) && !brake.record(1, true);
@@ -224,6 +290,8 @@
       ["X history accepted", isSavedPath("x", "/i/history")],
       ["X bookmarks accepted", isSavedPath("x", "/i/bookmarks")],
       ["Threads saved route accepted", isSavedPath("threads", "/saved")],
+      ["Threads folder route accepted", isSavedPath("threads", "/saved/folder/123")],
+      ["Threads post route rejected", !isSavedPath("threads", "/saved/folder/123/post/456")],
       ["Instagram saved route accepted", isSavedPath("instagram", urls.instagram)],
       ["X home rejected", !isSavedPath("x", "/home")],
       ["Threads home rejected", !isSavedPath("threads", "/")],
@@ -562,6 +630,10 @@
     isInstagramUsername,
     isSavedPath,
     canonicalSavedUrl,
+    normalizeThreadsFolderName,
+    extractThreadsFolderPath,
+    detectThreadsSavedFolders,
+    getThreadsFolderForUrl,
     checkCanonicalSavedRoutes,
     isUnsaveButton,
     isSaveButton,
@@ -572,6 +644,7 @@
     extractThreadsText,
     cleanThreadsText,
     extractXPostIdentity,
+    resolveXDetailIdentity,
     extractXText,
     extractXMedia,
     parseMetricValue,
